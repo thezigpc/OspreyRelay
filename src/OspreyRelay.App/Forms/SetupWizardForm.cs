@@ -669,8 +669,8 @@ public class SetupWizardForm : Form
         try
         {
             var manager = BuildAdminManager();
-            await manager.UpdatePermissionsAsync(info.ServicePrincipalId);
-            _lblPickerStatus.Text = "Permissions updated — Files.ReadWrite.All and Sites.ReadWrite.All granted.";
+            await manager.UpdatePermissionsAsync(info.ServicePrincipalId, info.ObjectId);
+            _lblPickerStatus.Text = "Permissions updated — all four relay permissions are granted.";
         }
         catch (Exception ex)
         {
