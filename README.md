@@ -34,7 +34,7 @@ What it does:
 - Installs the .NET 10 Desktop Runtime from Microsoft if it is missing
 - Downloads the latest release and checks it against the release's `SHA256SUMS.txt`
 - **Update:** stops the Windows Service (and the desktop app, if open), swaps the executable in place wherever it is already installed, and starts the service again. The previous executable is kept beside it as `*.exe.old` for rollback
-- **First install:** places the executable in `C:\Program Files\Osprey Relay\`, adds a Start Menu shortcut, and opens the app so you can complete setup and click **Install Service**
+- **First install:** places the executable in `C:\OspreyRelay\` (locked down so only administrators can modify it), adds a Start Menu shortcut, and opens the app so you can complete setup and click **Install Service**
 
 Your configuration in `%ProgramData%` is never touched.
 
@@ -42,7 +42,7 @@ Your configuration in `%ProgramData%` is never touched.
 |---|---|
 | `-Product M365 \| Workspace \| Both` | Which product to install (default `M365`) |
 | `-Version 0.2.1` | Install a specific release instead of the latest |
-| `-InstallDir <path>` | Folder for a first-time install |
+| `-InstallDir <path>` | Folder for a first-time install (default `C:\OspreyRelay`) |
 | `-Force` | Reinstall even if the version already matches |
 | `-NoRuntime` | Skip the .NET runtime install |
 | `-NoLaunch` | Don't open the app after a first-time install |

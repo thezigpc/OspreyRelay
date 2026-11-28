@@ -29,7 +29,7 @@ param(
     [string]$Version = 'latest',
 
     # Where a first-time install goes. An existing service install is always updated where it is.
-    [string]$InstallDir = (Join-Path $env:ProgramFiles 'Osprey Relay'),
+    [string]$InstallDir = (Join-Path $env:SystemDrive 'OspreyRelay'),
 
     # Reinstall even if the installed version already matches.
     [switch]$Force,
@@ -206,7 +206,16 @@ $ospreyRelayInstaller = {
 
         # Swap the executable, keeping the previous one for rollback.
         $targetDir = Split-Path $target -Parent
-        if (-not (Test-Path $targetDir)) { New-Item -ItemType Directory -Path $targetDir -Force | Out-Null }
+        if (-not (Test-Path $targetDir)) {
+            New-Item -ItemType Directory -Path $targetDir -Force | Out-Null
+
+            # A new folder in the root of the drive inherits write access for ordinary users.
+            # The service runs this executable as SYSTEM, so only administrators may change it:
+            # Administrators and SYSTEM get full control, Users get read and run.
+            # (Only done for a folder this script creates; an existing folder is left as it is.)
+            & icacls.exe $targetDir /inheritance:r /grant:r '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-545:(OI)(CI)RX' | Out-Null
+            if ($LASTEXITCODE -ne 0) { Write-Note "Could not restrict permissions on $targetDir - check that only administrators can write to it." }
+        }
         if ($isUpdate) { Copy-WithRetry $target "$target.old" }
         Copy-WithRetry $download $target
         Unblock-File $target
