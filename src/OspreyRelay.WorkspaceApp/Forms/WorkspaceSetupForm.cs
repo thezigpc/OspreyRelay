@@ -29,104 +29,139 @@ public class WorkspaceSetupForm : Form
 
     private void InitializeComponent()
     {
+        var cfg = _configManager.Config;
+        bool needsDrive = cfg.EnableGoogleDrive;
+        bool needsGmail = cfg.EnableGmailRelay;
+
         Text            = "Workspace Setup";
-        ClientSize      = new Size(580, 400);
+        ClientSize      = new Size(600, 520);
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox     = false;
         StartPosition   = FormStartPosition.CenterParent;
 
-        var scroll = new Panel { Dock = DockStyle.Fill, Padding = new Padding(18, 14, 18, 10) };
-        int y = 14;
+        var panel = new Panel { Dock = DockStyle.Fill };
+        int x = 18;
+        int y = 16;
+        int w = 558;
 
-        scroll.Controls.Add(new Label
+        // ── Instructions ──────────────────────────────────────────────────────
+        var scopeLines = new List<string>();
+        if (needsGmail) scopeLines.Add("       https://www.googleapis.com/auth/gmail.send");
+        if (needsDrive) scopeLines.Add("       https://www.googleapis.com/auth/drive");
+        if (!needsGmail && !needsDrive)
         {
-            Text = "Configure Osprey Relay for Workspace with a Google service account.\n\n" +
-                   "Prerequisites:\n" +
-                   "  1. Create a service account in Google Cloud Console\n" +
-                   "  2. Enable Domain-Wide Delegation on the service account\n" +
-                   "  3. In Google Workspace Admin, grant the scopes:\n" +
-                   "       https://www.googleapis.com/auth/gmail.send\n" +
-                   "       https://www.googleapis.com/auth/drive\n" +
-                   "  4. Download the JSON key file and place it on this server",
-            Location = new Point(0, y), AutoSize = false, Width = 540, Height = 130,
-            Font = new Font("Segoe UI", 9), ForeColor = Color.FromArgb(40, 40, 60)
-        });
-        y += 136;
+            scopeLines.Add("       (no services enabled — configure Services in Settings first)");
+        }
 
-        // Key file path
-        scroll.Controls.Add(new Label { Text = "Service account JSON key file:", Location = new Point(0, y), AutoSize = true, Font = new Font("Segoe UI", 9) });
-        y += 20;
-        _txtKeyPath = new TextBox { Location = new Point(0, y), Width = 440, Font = new Font("Segoe UI", 9) };
+        string instructions =
+            "Set up Osprey Relay for Workspace with a Google service account.\n\n" +
+            "Step 1 — Google Cloud Console (console.cloud.google.com):\n" +
+            "  a. Create or select a project, then go to IAM & Admin → Service Accounts.\n" +
+            "  b. Create a service account. Note the numeric Client ID shown on its details page.\n" +
+            "  c. Under Keys → Add Key, create a JSON key. Save the downloaded file on this server.\n" +
+            "  d. Edit the service account and enable Domain-Wide Delegation.\n\n" +
+            "Step 2 — Google Workspace Admin (admin.google.com):\n" +
+            "  a. Go to Security → API Controls → Domain-wide Delegation → Add new.\n" +
+            "  b. Enter the Client ID from Step 1b and add the OAuth scopes below:\n" +
+            string.Join("\n", scopeLines);
+
+        int instrHeight = 12 + instructions.Split('\n').Length * 17;
+        panel.Controls.Add(new Label
+        {
+            Text      = instructions,
+            Location  = new Point(x, y), AutoSize = false, Width = w, Height = instrHeight,
+            Font      = new Font("Segoe UI", 9f), ForeColor = SystemColors.ControlText
+        });
+        y += instrHeight + 12;
+
+        // ── Separator ─────────────────────────────────────────────────────────
+        var sep = new Panel { Location = new Point(x, y), Size = new Size(w, 1), BackColor = Color.Silver };
+        panel.Controls.Add(sep);
+        y += 10;
+
+        // ── Key file ──────────────────────────────────────────────────────────
+        panel.Controls.Add(new Label
+        {
+            Text = "Service account JSON key file:", Location = new Point(x, y),
+            AutoSize = true, Font = new Font("Segoe UI", 9f, FontStyle.Bold)
+        });
+        y += 22;
+        _txtKeyPath = new TextBox { Location = new Point(x, y), Width = 454, Font = new Font("Segoe UI", 9f) };
         var btnBrowse = new Button
         {
-            Text = "Browse…", Location = new Point(448, y - 2), Size = new Size(88, 28),
+            Text = "Browse…", Location = new Point(x + 462, y - 2), Size = new Size(88, 28),
             FlatStyle = FlatStyle.Flat, UseVisualStyleBackColor = true
         };
         btnBrowse.Click += (_, _) => BrowseKeyFile();
-        scroll.Controls.AddRange(new Control[] { _txtKeyPath, btnBrowse });
-        y += 36;
-
-        scroll.Controls.Add(new Label
+        panel.Controls.AddRange(new Control[] { _txtKeyPath, btnBrowse });
+        y += 32;
+        panel.Controls.Add(new Label
         {
-            Text = "Store this file in a secure location, e.g. %ProgramData%\\OspreyRelayWorkspace\\",
-            Location = new Point(0, y), AutoSize = false, Width = 540, Height = 20,
-            Font = new Font("Segoe UI", 8), ForeColor = Color.DimGray
+            Text = "Recommended location: %ProgramData%\\OspreyRelayWorkspace\\",
+            Location = new Point(x, y), AutoSize = true,
+            Font = new Font("Segoe UI", 8f), ForeColor = Color.DimGray
         });
-        y += 28;
+        y += 26;
 
-        // Impersonation email
-        scroll.Controls.Add(new Label { Text = "Impersonation email (admin account for domain-wide delegation):", Location = new Point(0, y), AutoSize = true, Font = new Font("Segoe UI", 9) });
-        y += 20;
-        _txtImpEmail = new TextBox { Location = new Point(0, y), Width = 400, Font = new Font("Segoe UI", 9), PlaceholderText = "admin@yourdomain.com" };
-        scroll.Controls.Add(_txtImpEmail);
-        y += 36;
-
-        scroll.Controls.Add(new Label
+        // ── Impersonation email ───────────────────────────────────────────────
+        panel.Controls.Add(new Label
         {
-            Text = "Emails will be sent from FallbackSenderEmail (set in Settings). " +
-                   "This account is used for impersonation and token acquisition.",
-            Location = new Point(0, y), AutoSize = false, Width = 540, Height = 32,
-            Font = new Font("Segoe UI", 8), ForeColor = Color.DimGray
+            Text = "Impersonation email:", Location = new Point(x, y),
+            AutoSize = true, Font = new Font("Segoe UI", 9f, FontStyle.Bold)
         });
-        y += 40;
+        y += 22;
+        _txtImpEmail = new TextBox
+        {
+            Location = new Point(x, y), Width = 380, Font = new Font("Segoe UI", 9f),
+            PlaceholderText = "user@yourdomain.com"
+        };
+        panel.Controls.Add(_txtImpEmail);
+        y += 32;
 
-        // Status
+        string emailHint = needsGmail
+            ? "Any active mailbox in your domain. Emails are delivered as the original sender; this account handles token acquisition."
+            : "Any active mailbox in your domain. Used only for credential verification — no email is sent through this account.";
+        panel.Controls.Add(new Label
+        {
+            Text = emailHint, Location = new Point(x, y), AutoSize = false, Width = w, Height = 32,
+            Font = new Font("Segoe UI", 8f), ForeColor = Color.DimGray
+        });
+        y += 38;
+
+        // ── Status ────────────────────────────────────────────────────────────
         _lblStatus = new Label
         {
-            Location = new Point(0, y), AutoSize = false, Width = 540, Height = 24,
-            Font = new Font("Segoe UI", 9), ForeColor = Color.DimGray
+            Location = new Point(x, y), AutoSize = false, Width = w, Height = 20,
+            Font = new Font("Segoe UI", 9f), ForeColor = Color.DimGray
         };
-        scroll.Controls.Add(_lblStatus);
+        panel.Controls.Add(_lblStatus);
+        y += 28;
 
-        // Buttons
+        // ── Buttons ───────────────────────────────────────────────────────────
         _btnTest = new Button
         {
-            Text = "Test Connection",
-            Location = new Point(0, y + 28), Size = new Size(150, 30),
+            Text = "Test Connection", Location = new Point(x, y), Size = new Size(140, 30),
             FlatStyle = FlatStyle.Flat, UseVisualStyleBackColor = true,
-            Font = new Font("Segoe UI", 9)
+            Font = new Font("Segoe UI", 9f)
         };
         _btnSave = new Button
         {
-            Text = "Save & Close",
-            Location = new Point(160, y + 28), Size = new Size(130, 30),
+            Text = "Save && Close", Location = new Point(x + 148, y), Size = new Size(120, 30),
             FlatStyle = FlatStyle.Flat, UseVisualStyleBackColor = true,
-            Font = new Font("Segoe UI", 9, FontStyle.Bold)
+            Font = new Font("Segoe UI", 9f, FontStyle.Bold)
         };
         var btnCancel = new Button
         {
-            Text = "Cancel",
-            Location = new Point(298, y + 28), Size = new Size(80, 30),
+            Text = "Cancel", Location = new Point(x + 276, y), Size = new Size(80, 30),
             FlatStyle = FlatStyle.Flat, UseVisualStyleBackColor = true
         };
 
-        _btnTest.Click   += async (_, _) => await TestConnectionAsync();
-        _btnSave.Click   += (_, _) => SaveAndClose();
-        btnCancel.Click  += (_, _) => { DialogResult = DialogResult.Cancel; Close(); };
+        _btnTest.Click  += async (_, _) => await TestConnectionAsync();
+        _btnSave.Click  += (_, _) => SaveAndClose();
+        btnCancel.Click += (_, _) => { DialogResult = DialogResult.Cancel; Close(); };
+        panel.Controls.AddRange(new Control[] { _btnTest, _btnSave, btnCancel });
 
-        scroll.Controls.AddRange(new Control[] { _btnTest, _btnSave, btnCancel });
-
-        Controls.Add(scroll);
+        Controls.Add(panel);
     }
 
     private void LoadExisting()
