@@ -308,7 +308,9 @@ public class MainForm : Form
 
         try
         {
-            _connection.StartAsync().GetAwaiter().GetResult();
+            Cursor = Cursors.WaitCursor;   // starting a service waits to confirm it stays up
+            try { _connection.StartAsync().GetAwaiter().GetResult(); }
+            finally { Cursor = Cursors.Default; }
         }
         catch (Exception ex)
         {
@@ -510,7 +512,16 @@ public class MainForm : Form
             }
             else
             {
-                WindowsServiceManager.TryStart();
+                // This window is still relaying in-process and holds the SMTP/FTP ports the
+                // service needs — release them first, or the service starts and stops again.
+                if (_connection.IsRunning)
+                {
+                    StopRelay();
+                    _logger.Info("Stopped the in-app relay so the service can take over its ports.");
+                }
+                Cursor = Cursors.WaitCursor;
+                try { WindowsServiceManager.StartAndWait(_configManager.GetLogPath()); }
+                finally { Cursor = Cursors.Default; }
                 _logger.Success("Service started.");
             }
         }

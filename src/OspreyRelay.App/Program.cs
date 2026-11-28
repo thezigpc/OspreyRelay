@@ -17,6 +17,18 @@ if (args.Contains("--uninstallservice"))
     return;
 }
 
+// Elevated start/stop triggered by the UI when it is not itself running as administrator
+if (args.Contains(OspreyRelay.App.Services.WindowsServiceManager.StartArg))
+{
+    try { OspreyRelay.App.Services.WindowsServiceManager.TryStart(); } catch { }
+    return;
+}
+if (args.Contains(OspreyRelay.App.Services.WindowsServiceManager.StopArg))
+{
+    OspreyRelay.App.Services.WindowsServiceManager.TryStop();
+    return;
+}
+
 bool serviceMode = WindowsServiceHelpers.IsWindowsService() || args.Contains("--service");
 
 if (serviceMode)

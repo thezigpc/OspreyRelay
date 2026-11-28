@@ -35,6 +35,36 @@ public class RelayHostedService : IHostedService
 
     public Task StartAsync(CancellationToken cancellationToken)
     {
+        try
+        {
+            return StartCore();
+        }
+        catch (Exception ex)
+        {
+            // Without this the reason only reaches the Windows event log, and the desktop app
+            // (which reads relay.log) can show nothing but a service that will not stay up.
+            _logger.Error("Service failed to start: " + DescribeStartupFailure(ex));
+            throw;
+        }
+    }
+
+    private string DescribeStartupFailure(Exception ex)
+    {
+        if (ex is System.Net.Sockets.SocketException socket)
+        {
+            var port = _configManager.Config.RelayPort;
+            if (socket.SocketErrorCode == System.Net.Sockets.SocketError.AddressAlreadyInUse)
+                return $"SMTP port {port} is already in use by another program. Close the Osprey Relay desktop " +
+                       "relay if it is running, or stop the other mail service, or change the port in Settings.";
+            if (socket.SocketErrorCode == System.Net.Sockets.SocketError.AccessDenied)
+                return $"Windows refused access to SMTP port {port} (it may be reserved or blocked). " +
+                       "Choose a different port in Settings.";
+        }
+        return ex.Message;
+    }
+
+    private Task StartCore()
+    {
         _processor.RefreshCredentials();
 
         var cfg = _configManager.Config;

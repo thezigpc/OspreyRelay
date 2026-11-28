@@ -49,7 +49,7 @@ public sealed class ServiceRelayConnection : IRelayConnection
 
     public Task StartAsync(CancellationToken ct = default)
     {
-        WindowsServiceManager.TryStart();
+        WindowsServiceManager.StartAndWait(_logFilePath);
         return Task.CompletedTask;
     }
 
