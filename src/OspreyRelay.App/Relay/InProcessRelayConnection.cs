@@ -48,7 +48,8 @@ public sealed class InProcessRelayConnection : IRelayConnection
         var processor  = new MessageProcessor(routing, mailSender, fileStorer, _config, _logger);
 
         _server = new SmtpRelayServer(processor, _logger);
-        _server.Start(cfg.RelayPort, cfg.BindAddress, (long)cfg.MaxMessageSizeMb * 1024 * 1024);
+        _server.Start(cfg.RelayPort, cfg.BindAddress, (long)cfg.MaxMessageSizeMb * 1024 * 1024,
+            SmtpAuthOptions.FromConfig(cfg));
 
         if (cfg.FtpEnabled)
         {

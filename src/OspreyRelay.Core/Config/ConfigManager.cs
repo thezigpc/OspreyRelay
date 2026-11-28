@@ -41,6 +41,7 @@ public class ConfigManager
     public void Load()
     {
         MigrationPerformed = false;
+        RestoredFromBackup = null;
 
         if (!File.Exists(_configPath))
         {
@@ -48,8 +49,7 @@ public class ConfigManager
             return;
         }
 
-        var json = File.ReadAllText(_configPath);
-        Config = JsonSerializer.Deserialize<RelayConfig>(json, JsonOptions) ?? new RelayConfig();
+        Config = ReadConfigFile();
 
         // Decrypt secrets
         if (!string.IsNullOrEmpty(Config.ClientSecretEncrypted))
@@ -121,8 +121,61 @@ public class ConfigManager
         config.FileRules = new();
 
         var json = JsonSerializer.Serialize(config, JsonOptions);
-        File.WriteAllText(_configPath, json);
+
+        // Write to a temp file and swap it in, so a crash or power loss mid-save can never leave
+        // a truncated config.json. The previous version is kept as config.json.bak.
+        var tempPath = _configPath + ".tmp";
+        File.WriteAllText(tempPath, json);
+        if (File.Exists(_configPath))
+            File.Replace(tempPath, _configPath, BackupPath);
+        else
+            File.Move(tempPath, _configPath);
     }
+
+    private string BackupPath => _configPath + ".bak";
+
+    /// <summary>
+    /// Reads config.json. If it is unreadable (truncated or hand-edited into invalid JSON), the
+    /// damaged file is set aside and the last good backup is used instead of failing at startup.
+    /// </summary>
+    private RelayConfig ReadConfigFile()
+    {
+        try
+        {
+            return JsonSerializer.Deserialize<RelayConfig>(File.ReadAllText(_configPath), JsonOptions)
+                   ?? new RelayConfig();
+        }
+        catch (JsonException ex)
+        {
+            if (!File.Exists(BackupPath))
+                throw new InvalidOperationException(
+                    $"The configuration file is damaged and no backup exists: {_configPath}\n{ex.Message}", ex);
+
+            RelayConfig restored;
+            try
+            {
+                restored = JsonSerializer.Deserialize<RelayConfig>(File.ReadAllText(BackupPath), JsonOptions)
+                           ?? new RelayConfig();
+            }
+            catch (JsonException)
+            {
+                throw new InvalidOperationException(
+                    $"The configuration file and its backup are both damaged: {_configPath}\n{ex.Message}", ex);
+            }
+
+            var damagedPath = Path.Combine(_configDir, $"config.damaged-{DateTime.Now:yyyyMMdd-HHmmss}.json");
+            File.Copy(_configPath, damagedPath, overwrite: true);
+            File.Copy(BackupPath, _configPath, overwrite: true);
+            RestoredFromBackup = damagedPath;
+            return restored;
+        }
+    }
+
+    /// <summary>
+    /// Set when the last Load() found a damaged config.json and fell back to config.json.bak.
+    /// Holds the path the damaged file was copied to; null otherwise.
+    /// </summary>
+    public string? RestoredFromBackup { get; private set; }
 
     // ── Migration ─────────────────────────────────────────────────────────────
 

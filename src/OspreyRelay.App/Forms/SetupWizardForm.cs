@@ -949,8 +949,8 @@ public class SetupWizardForm : Form
     private static void ShowSetupAppHelp()
     {
         MessageBox.Show(
-            "To create the one-time Setup App in Azure AD:\n\n" +
-            "1. Go to portal.azure.com → Azure Active Directory → App registrations → New registration\n" +
+            "To create the one-time Setup App in Microsoft Entra ID (formerly Azure AD):\n\n" +
+            "1. Go to entra.microsoft.com → Entra ID → App registrations → New registration\n" +
             "2. Name it anything (e.g., 'Osprey Relay Setup')\n" +
             "3. Supported account types: Accounts in this org only\n" +
             "4. Click Register\n" +

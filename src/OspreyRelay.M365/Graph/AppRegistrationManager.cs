@@ -1,6 +1,7 @@
 using Microsoft.Graph;
 using Microsoft.Graph.Applications.Item.AddPassword;
 using Microsoft.Graph.Models;
+using Microsoft.Graph.Models.ODataErrors;
 using OspreyRelay.Core.Logging;
 
 namespace OspreyRelay.M365.Graph;
@@ -167,18 +168,60 @@ public class AppRegistrationManager
         var graphSpId = await GetGraphServicePrincipalIdAsync(ct);
 
         foreach (var roleId in AllRelayRoleIds)
-        {
-            await _adminClient.ServicePrincipals[spId].AppRoleAssignments.PostAsync(
-                new AppRoleAssignment
-                {
-                    PrincipalId = Guid.Parse(spId),
-                    ResourceId  = Guid.Parse(graphSpId),
-                    AppRoleId   = Guid.Parse(roleId)
-                }, cancellationToken: ct);
-        }
+            await AssignRoleAsync(spId, graphSpId, roleId, ct);
 
         _logger.Success("Admin consent granted.");
     }
+
+    /// <summary>
+    /// Assigns one Graph app role. A service principal created moments ago is often not
+    /// yet visible to the replica that handles this call, so "not found" is retried.
+    /// </summary>
+    private async Task AssignRoleAsync(string spId, string graphSpId, string roleId, CancellationToken ct)
+    {
+        const int maxAttempts = 8;
+        for (int attempt = 1; ; attempt++)
+        {
+            try
+            {
+                await _adminClient.ServicePrincipals[spId].AppRoleAssignments.PostAsync(
+                    new AppRoleAssignment
+                    {
+                        PrincipalId = Guid.Parse(spId),
+                        ResourceId  = Guid.Parse(graphSpId),
+                        AppRoleId   = Guid.Parse(roleId)
+                    }, cancellationToken: ct);
+                return;
+            }
+            catch (ODataError ex) when (IsNotYetReplicated(ex) && attempt < maxAttempts)
+            {
+                _logger.Info($"Service principal not visible yet — retrying in 5s ({attempt}/{maxAttempts - 1})…");
+                await Task.Delay(TimeSpan.FromSeconds(5), ct);
+            }
+            catch (ODataError ex) when (ex.ResponseStatusCode == 403)
+            {
+                throw new InvalidOperationException(
+                    "Microsoft 365 refused to grant the permissions (403 " + Describe(ex) + ").\n\n" +
+                    "Check that:\n" +
+                    "  • the signed-in account is a Global Administrator or Privileged Role Administrator\n" +
+                    "  • the Setup App has the delegated permissions Application.ReadWrite.All and " +
+                    "AppRoleAssignment.ReadWrite.All, with admin consent granted", ex);
+            }
+            catch (ODataError ex)
+            {
+                throw new InvalidOperationException(
+                    $"Granting permission {roleId} failed ({ex.ResponseStatusCode} {Describe(ex)}).", ex);
+            }
+        }
+    }
+
+    private static bool IsNotYetReplicated(ODataError ex) =>
+        ex.ResponseStatusCode == 404 ||
+        (ex.ResponseStatusCode == 400 &&
+         (ex.Error?.Message?.Contains("does not exist", StringComparison.OrdinalIgnoreCase) ?? false));
+
+    private static string Describe(ODataError ex) =>
+        $"{ex.Error?.Code}: {ex.Error?.Message ?? ex.Message}";
 
     /// <summary>
     /// Adds Files.ReadWrite.All and Sites.ReadWrite.All to an existing relay app SP.
@@ -237,15 +280,27 @@ public class AppRegistrationManager
     private async Task<(string value, DateTime? expiry)> GenerateSecretAsync(
         string appObjectId, string hint, CancellationToken ct)
     {
-        var cred = await _adminClient.Applications[appObjectId].AddPassword.PostAsync(
-            new AddPasswordPostRequestBody
-            {
-                PasswordCredential = new PasswordCredential
+        PasswordCredential cred;
+        try
+        {
+            cred = await _adminClient.Applications[appObjectId].AddPassword.PostAsync(
+                new AddPasswordPostRequestBody
                 {
-                    DisplayName = $"OspreyRelay365-{DateTime.UtcNow:yyyyMMdd}",
-                    EndDateTime = DateTimeOffset.UtcNow.AddYears(2)
-                }
-            }, cancellationToken: ct) ?? throw new InvalidOperationException("Secret generation returned null.");
+                    PasswordCredential = new PasswordCredential
+                    {
+                        DisplayName = $"OspreyRelay365-{DateTime.UtcNow:yyyyMMdd}",
+                        EndDateTime = DateTimeOffset.UtcNow.AddYears(2)
+                    }
+                }, cancellationToken: ct) ?? throw new InvalidOperationException("Secret generation returned null.");
+        }
+        catch (ODataError ex)
+        {
+            // Tenants can block or limit client secrets through an Entra app management policy.
+            throw new InvalidOperationException(
+                $"Creating the client secret failed ({ex.ResponseStatusCode} {Describe(ex)}).\n\n" +
+                "If this mentions a policy, the tenant restricts client secrets (Entra admin center → " +
+                "Enterprise apps → Application policies). Allow secrets, or exempt this app, then use 'Regen Secret'.", ex);
+        }
 
         _logger.Success($"Client secret created (expires {cred.EndDateTime:yyyy-MM-dd})");
         return (cred.SecretText!, cred.EndDateTime?.DateTime);

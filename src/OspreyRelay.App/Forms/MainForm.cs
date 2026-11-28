@@ -64,6 +64,10 @@ public class MainForm : Form
         RefreshServiceButtons();
         UpdateStatusBar();
 
+        if (_configManager.RestoredFromBackup != null)
+            _logger.Warning("config.json was damaged — restored the last good backup. " +
+                            $"Damaged copy kept at {_configManager.RestoredFromBackup}");
+
         // Auto-start only in in-process mode; service mode leaves control to the user / SCM
         if (!svcInstalled && _configManager.Config.IsConfigured)
             StartRelay();
@@ -229,6 +233,18 @@ public class MainForm : Form
         pnlConfigPath.Controls.AddRange(
             new Control[] { lblConfigPath, lnkOpenConfig, lblBackupTip });
 
+        // Version at the right-hand end, so support can tell at a glance what is deployed.
+        pnlConfigPath.Controls.Add(new Label
+        {
+            Dock = DockStyle.Right,
+            Width = 90,
+            TextAlign = ContentAlignment.MiddleRight,
+            Padding = new Padding(0, 0, 8, 0),
+            Font = new Font("Segoe UI", 8),
+            ForeColor = Color.DimGray,
+            Text = "v" + Application.ProductVersion.Split('+')[0]
+        });
+
         // ── Compose layout (add in reverse dock order) ──────────────────────
         Controls.Add(pnlLog);
         Controls.Add(pnlTools);
@@ -336,7 +352,25 @@ public class MainForm : Form
         using var form = new RelaySettingsForm(_configManager);
         if (form.ShowDialog(this) == DialogResult.OK)
         {
+            // Port, bind address, authentication and size limits are only read when the relay
+            // starts, so apply them now instead of leaving the old values silently in effect.
+            bool wasRunning = _connection.IsRunning;
+            if (wasRunning) StopRelay();
+            if (wasRunning && _connection.IsRunning)
+            {
+                // Stopping a Windows Service needs administrator rights.
+                _configManager.Load();
+                _logger.Warning("Settings saved, but the service could not be restarted. " +
+                                "Restart it (or run this app as administrator) to apply them.");
+                UpdateStatusBar();
+                return;
+            }
             _configManager.Load();
+            if (wasRunning)
+            {
+                StartRelay();
+                _logger.Info("Settings saved — relay restarted to apply them.");
+            }
             UpdateStatusBar();
         }
     }

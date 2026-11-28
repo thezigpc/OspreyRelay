@@ -9,6 +9,7 @@ public class SmtpRelayServer
     private TcpListener? _listener;
     private CancellationTokenSource? _cts;
     private long _maxMessageBytes;
+    private SmtpAuthOptions? _auth;
 
     private readonly MessageProcessor _processor;
     private readonly RelayLogger _logger;
@@ -22,11 +23,14 @@ public class SmtpRelayServer
         _logger = logger;
     }
 
-    public void Start(int port, string bindAddress, long maxMessageBytes = 26_214_400)
+    /// <param name="auth">When non-null, clients must authenticate (AUTH PLAIN/LOGIN) before sending.</param>
+    public void Start(int port, string bindAddress, long maxMessageBytes = 26_214_400,
+        SmtpAuthOptions? auth = null)
     {
         if (IsRunning) return;
 
         _maxMessageBytes = maxMessageBytes;
+        _auth = auth;
         _cts = new CancellationTokenSource();
 
         var ip = bindAddress is "0.0.0.0" or "*" or ""
@@ -39,7 +43,11 @@ public class SmtpRelayServer
         IsRunning = true;
 
         _logger.Info($"SMTP relay listening on {bindAddress}:{port} " +
-                     $"(max message {maxMessageBytes / 1024 / 1024} MB)");
+                     $"(max message {maxMessageBytes / 1024 / 1024} MB" +
+                     (auth != null ? ", authentication required)" : ")"));
+        if (auth != null && (string.IsNullOrEmpty(auth.Username) || string.IsNullOrEmpty(auth.Password)))
+            _logger.Warning("SMTP authentication is required but no username/password is set in Settings — " +
+                            "all mail will be refused until both are configured.");
         _ = AcceptLoopAsync(_cts.Token);
     }
 
@@ -78,7 +86,7 @@ public class SmtpRelayServer
         {
             try
             {
-                var session = new SmtpSession(client, _processor, _logger, _maxMessageBytes);
+                var session = new SmtpSession(client, _processor, _logger, _maxMessageBytes, _auth);
                 await session.RunAsync(ct);
             }
             catch (Exception ex)

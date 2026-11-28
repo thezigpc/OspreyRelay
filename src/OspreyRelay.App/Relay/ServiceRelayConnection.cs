@@ -87,7 +87,7 @@ public sealed class ServiceRelayConnection : IRelayConnection
         try
         {
             string content;
-            using (var fs = new FileStream(_logFilePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+            using (var fs = new FileStream(_logFilePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
             {
                 _logPosition = fs.Length;
                 fs.Seek(0, SeekOrigin.Begin);
@@ -115,7 +115,7 @@ public sealed class ServiceRelayConnection : IRelayConnection
             try
             {
                 using var fs = new FileStream(
-                    _logFilePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+                    _logFilePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
 
                 if (fs.Length < _logPosition)
                     _logPosition = 0; // log was rotated / truncated

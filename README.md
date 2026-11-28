@@ -13,6 +13,44 @@ Both ship from this repository. Each installs as its own Windows Service with it
 
 ---
 
+## Quick install / update
+
+Run in an **elevated PowerShell** (Run as administrator). The same command installs for the first time and updates an existing install — run it again whenever a new release is out.
+
+**Osprey Relay for M365**
+
+```powershell
+irm https://raw.githubusercontent.com/thezigpc/OspreyRelay/main/install.ps1 | iex
+```
+
+**Osprey Relay for Workspace**
+
+```powershell
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/thezigpc/OspreyRelay/main/install.ps1))) -Product Workspace
+```
+
+What it does:
+
+- Installs the .NET 10 Desktop Runtime from Microsoft if it is missing
+- Downloads the latest release and checks it against the release's `SHA256SUMS.txt`
+- **Update:** stops the Windows Service (and the desktop app, if open), swaps the executable in place wherever it is already installed, and starts the service again. The previous executable is kept beside it as `*.exe.old` for rollback
+- **First install:** places the executable in `C:\Program Files\Osprey Relay\`, adds a Start Menu shortcut, and opens the app so you can complete setup and click **Install Service**
+
+Your configuration in `%ProgramData%` is never touched.
+
+| Option | Effect |
+|---|---|
+| `-Product M365 \| Workspace \| Both` | Which product to install (default `M365`) |
+| `-Version 0.2.1` | Install a specific release instead of the latest |
+| `-InstallDir <path>` | Folder for a first-time install |
+| `-Force` | Reinstall even if the version already matches |
+| `-NoRuntime` | Skip the .NET runtime install |
+| `-NoLaunch` | Don't open the app after a first-time install |
+
+Options need the second (scriptblock) form of the command, e.g. `... install.ps1))) -Product Both -NoLaunch`.
+
+---
+
 ## Osprey Relay for M365
 
 ### Why
@@ -46,7 +84,7 @@ Osprey Relay for M365 runs locally, presents a plain SMTP and FTP listener to yo
 
 #### 1. Install
 
-Download `OspreyRelay365.exe` from the [Releases](https://github.com/thezigpc/OspreyRelay/releases) page. Run it directly as a desktop app, or install it as a Windows Service from within the app.
+Use the [one-line installer](#quick-install--update) above, or download `OspreyRelay365.exe` from the [Releases](https://github.com/thezigpc/OspreyRelay/releases) page. Run it directly as a desktop app, or install it as a Windows Service from within the app.
 
 > **Upgrading from v0.1.8 or earlier:** rename `%ProgramData%\365Relay` → `%ProgramData%\OspreyRelay365` before launching.
 
@@ -73,7 +111,7 @@ Click **Settings** to configure:
 
 - SMTP port, bind address, max message size
 - Fallback sender address
-- Optional SMTP AUTH
+- Optional SMTP AUTH — when enabled, devices must log in (`AUTH PLAIN` or `AUTH LOGIN`) before the relay accepts mail. The listener has no TLS, so the password crosses the LAN unencrypted; treat it as a guard against stray devices, not as protection on an untrusted network
 - Smarthost failover host and credentials
 - **Services tab** — enable/disable Exchange Online relay, OneDrive, and/or SharePoint independently (e.g. OneDrive-only for Apps for Business tenants with no SharePoint)
 
@@ -126,7 +164,7 @@ The traditional alternative — configuring each device with a Gmail account and
 
 #### 1. Install
 
-Download `OspreyRelayWorkspace.exe` from the [Releases](https://github.com/thezigpc/OspreyRelay/releases) page. Run it directly as a desktop app, or install it as a Windows Service from within the app.
+Use the [one-line installer](#quick-install--update) above with `-Product Workspace`, or download `OspreyRelayWorkspace.exe` from the [Releases](https://github.com/thezigpc/OspreyRelay/releases) page. Run it directly as a desktop app, or install it as a Windows Service from within the app.
 
 #### 2. Service Account Setup
 
@@ -252,7 +290,10 @@ Outputs both executables to `.\publish\`:
 ```
 publish\OspreyRelay365.exe         (Osprey Relay for M365)
 publish\OspreyRelayWorkspace.exe   (Osprey Relay for Workspace)
+publish\SHA256SUMS.txt             (checksums — upload with the executables)
 ```
+
+When cutting a release, attach all three files: `install.ps1` verifies each download against `SHA256SUMS.txt`.
 
 Requires .NET 10 SDK. Target machines need the [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0) (x64).
 

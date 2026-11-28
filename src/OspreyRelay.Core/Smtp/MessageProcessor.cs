@@ -1,4 +1,5 @@
 using System.Text.Json;
+using MimeKit;
 using OspreyRelay.Core.Config;
 using OspreyRelay.Core.Logging;
 using OspreyRelay.Core.Routing;
@@ -225,7 +226,8 @@ public class MessageProcessor
             var dir = _configManager.GetUnroutedDir(_configManager.Config.UnroutedLocalPath);
             Directory.CreateDirectory(dir);
 
-            var stamp = email.ReceivedAt.ToString("yyyyMMdd_HHmmss_fff");
+            // The random suffix keeps two messages received in the same millisecond from overwriting each other.
+            var stamp = $"{email.ReceivedAt:yyyyMMdd_HHmmss_fff}_{Guid.NewGuid().ToString("N")[..6]}";
             var emlPath = Path.Combine(dir, $"{stamp}.eml");
             File.WriteAllBytes(emlPath, email.RawData);
 
@@ -282,102 +284,84 @@ public class MessageProcessor
         }
     }
 
-    private async Task SendAlertEmailAsync(
+    // ── Notification emails ───────────────────────────────────────────────────
+    // Both go out through the product's own IMailSender, so they work the same way for
+    // Microsoft 365 (Graph) and Google Workspace (Gmail).
+
+    private Task SendAlertEmailAsync(
         ReceivedEmail email, string alertAddress, string reason, string localPath,
         CancellationToken ct)
     {
-        var cfg = _configManager.Config;
-        if (string.IsNullOrWhiteSpace(cfg.FallbackSenderEmail)) return;
+        var text = "An email could not be routed.\n\n" +
+                   $"From: {email.EnvelopeFrom}\n" +
+                   $"To: {string.Join(", ", email.EnvelopeTo)}\n" +
+                   $"Received: {email.ReceivedAt:u}\n" +
+                   $"Reason: {reason}\n\n" +
+                   $"Local copy saved to: {localPath}";
 
-        // Build a plain-text alert via Graph sendMail JSON (small, no attachment)
-        var token = await _mailSender.GetAccessTokenAsync(ct);
-        var body = new
-        {
-            message = new
-            {
-                subject = $"Osprey Relay: Unrouted email from {email.EnvelopeFrom}",
-                body = new
-                {
-                    contentType = "Text",
-                    content = $"An email could not be routed.\n\n" +
-                              $"From: {email.EnvelopeFrom}\n" +
-                              $"To: {string.Join(", ", email.EnvelopeTo)}\n" +
-                              $"Received: {email.ReceivedAt:u}\n" +
-                              $"Reason: {reason}\n\n" +
-                              $"Local copy saved to: {localPath}"
-                },
-                toRecipients = new[]
-                {
-                    new { emailAddress = new { address = alertAddress } }
-                }
-            }
-        };
-
-        var url = $"https://graph.microsoft.com/v1.0/users/" +
-                  $"{Uri.EscapeDataString(cfg.FallbackSenderEmail)}/sendMail";
-
-        using var req = new HttpRequestMessage(HttpMethod.Post, url);
-        req.Headers.Authorization =
-            new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
-        req.Content = new StringContent(
-            JsonSerializer.Serialize(body),
-            System.Text.Encoding.UTF8, "application/json");
-
-        using var resp = await new HttpClient().SendAsync(req, ct);
-        resp.EnsureSuccessStatusCode();
+        return SendNotificationAsync(email, alertAddress, text, attachOriginal: false, ct);
     }
 
-    private async Task SendUnroutedEmailAsync(
+    private Task SendUnroutedEmailAsync(
         ReceivedEmail email, string toAddress, string reason, CancellationToken ct)
     {
-        // Forward the original .eml as an attachment to the configured address
-        // Uses a minimal Graph sendMail with a base64-encoded attachment
-        var cfg = _configManager.Config;
-        if (string.IsNullOrWhiteSpace(cfg.FallbackSenderEmail)) return;
+        var text = "Unrouted email attached.\n" +
+                   $"From: {email.EnvelopeFrom}\n" +
+                   $"To: {string.Join(", ", email.EnvelopeTo)}\n" +
+                   $"Reason: {reason}";
 
-        var token = await _mailSender.GetAccessTokenAsync(ct);
-        var attachmentData = Convert.ToBase64String(email.RawData);
-
-        var body = new
-        {
-            message = new
-            {
-                subject = $"Osprey Relay: Unrouted email from {email.EnvelopeFrom}",
-                body = new
-                {
-                    contentType = "Text",
-                    content = $"Unrouted email attached.\nFrom: {email.EnvelopeFrom}\n" +
-                              $"Reason: {reason}"
-                },
-                toRecipients = new[]
-                {
-                    new { emailAddress = new { address = toAddress } }
-                },
-                attachments = new[]
-                {
-                    new
-                    {
-                        odataType = "#microsoft.graph.fileAttachment",
-                        name = $"unrouted_{email.ReceivedAt:yyyyMMdd_HHmmss}.eml",
-                        contentType = "message/rfc822",
-                        contentBytes = attachmentData
-                    }
-                }
-            }
-        };
-
-        var url = $"https://graph.microsoft.com/v1.0/users/" +
-                  $"{Uri.EscapeDataString(cfg.FallbackSenderEmail)}/sendMail";
-
-        using var req = new HttpRequestMessage(HttpMethod.Post, url);
-        req.Headers.Authorization =
-            new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
-        req.Content = new StringContent(
-            JsonSerializer.Serialize(body),
-            System.Text.Encoding.UTF8, "application/json");
-
-        using var resp = await new HttpClient().SendAsync(req, ct);
-        resp.EnsureSuccessStatusCode();
+        return SendNotificationAsync(email, toAddress, text, attachOriginal: true, ct);
     }
 
+    private async Task SendNotificationAsync(
+        ReceivedEmail original, string toAddress, string text, bool attachOriginal,
+        CancellationToken ct)
+    {
+        var cfg = _configManager.Config;
+
+        // M365 sends from the fallback mailbox; Workspace falls back to the impersonated mailbox.
+        var sender = !string.IsNullOrWhiteSpace(cfg.FallbackSenderEmail)
+            ? cfg.FallbackSenderEmail
+            : cfg.ImpersonationEmail;
+
+        if (string.IsNullOrWhiteSpace(sender))
+        {
+            _logger.Warning("Unrouted notification not sent — no fallback sender address is configured in Settings.");
+            return;
+        }
+
+        var message = new MimeMessage();
+        message.From.Add(MailboxAddress.Parse(sender));
+        message.To.Add(MailboxAddress.Parse(toAddress));
+        message.Subject = $"Osprey Relay: Unrouted email from {original.EnvelopeFrom}";
+
+        var builder = new BodyBuilder { TextBody = text };
+        if (attachOriginal)
+        {
+            // Sent as a plain file attachment so the original bytes arrive untouched.
+            builder.Attachments.Add(
+                $"unrouted_{original.ReceivedAt:yyyyMMdd_HHmmss}.eml",
+                original.RawData,
+                new ContentType("application", "octet-stream"));
+        }
+        message.Body = builder.ToMessageBody();
+
+        using var ms = new MemoryStream();
+        await message.WriteToAsync(ms, ct);
+
+        var notification = new ReceivedEmail
+        {
+            EnvelopeFrom = sender,
+            EnvelopeTo   = new List<string> { toAddress },
+            RawData      = ms.ToArray()
+        };
+        var decision = new RouteDecision
+        {
+            Type        = FileDestinationType.EmailRelay,
+            RelayVia    = sender,
+            MatchSource = "UnroutedNotification"
+        };
+
+        await _mailSender.SendAsync(notification, decision, ct);
+    }
 }

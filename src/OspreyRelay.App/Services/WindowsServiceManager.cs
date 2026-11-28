@@ -42,6 +42,10 @@ public static class WindowsServiceManager
         RunSc($"create \"{ServiceName}\" binPath= \"\"{serviceExePath}\" --service\" " +
               $"start= auto DisplayName= \"{ServiceDisplay}\"");
         RunSc($"description \"{ServiceName}\" \"{ServiceDescription}\"");
+        // Restart automatically if the service ever crashes: after 1 min, 1 min, then every 5 min.
+        RunSc($"failure \"{ServiceName}\" reset= 86400 actions= restart/60000/restart/60000/restart/300000");
+        // Restart automatically if the service ever crashes: after 1 min, 1 min, then every 5 min.
+        RunSc($"failure \"{ServiceName}\" reset= 86400 actions= restart/60000/restart/60000/restart/300000");
     }
 
     /// <summary>Remove the Windows Service. Relaunches elevated if needed.</summary>
