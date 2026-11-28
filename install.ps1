@@ -67,6 +67,20 @@ $ospreyRelayInstaller = {
         Invoke-WebRequest -Uri $url -OutFile $path -UseBasicParsing
     }
 
+    # Finds the newest release tag from the redirect GitHub issues for .../releases/latest.
+    function Get-LatestTag {
+        $request = [Net.HttpWebRequest]::Create("https://github.com/$repo/releases/latest")
+        $request.Method            = 'HEAD'
+        $request.AllowAutoRedirect = $false
+        $request.UserAgent         = 'OspreyRelay-Installer'
+        $response = $request.GetResponse()
+        try     { $location = $response.Headers['Location'] }
+        finally { $response.Close() }
+
+        if ($location -match '/releases/tag/([^/?#]+)') { return $Matches[1] }
+        throw 'Could not determine the latest Osprey Relay release from GitHub. Check the internet connection, or pass -Version.'
+    }
+
     function Test-DesktopRuntime {
         $shared = Join-Path $env:ProgramFiles 'dotnet\shared\Microsoft.WindowsDesktop.App'
         if (-not (Test-Path $shared)) { return $false }
@@ -265,8 +279,13 @@ $ospreyRelayInstaller = {
     Write-Host ''
     Write-Host 'Osprey Relay installer' -ForegroundColor Cyan
 
-    if ($Version -eq 'latest') { $baseUrl = "https://github.com/$repo/releases/latest/download" }
-    else                       { $baseUrl = "https://github.com/$repo/releases/download/v$($Version.TrimStart('v'))" }
+    # Resolve "latest" to one specific tag first and download everything from that tag, so the
+    # executables and the checksum file always come from the same release. (Fetching each file
+    # through .../releases/latest/download/ can mix releases for a few minutes after a publish.)
+    if ($Version -eq 'latest') { $tag = Get-LatestTag }
+    else                       { $tag = 'v' + $Version.TrimStart('v') }
+    $baseUrl = "https://github.com/$repo/releases/download/$tag"
+    Write-Step "Release: $tag"
 
     $tempDir = Join-Path ([IO.Path]::GetTempPath()) ("OspreyRelayInstall-" + [Guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Path $tempDir | Out-Null
