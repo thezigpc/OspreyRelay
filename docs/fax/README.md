@@ -89,3 +89,22 @@ Native fax engine (SpanDSP x64 build + .NET wrapper): https://github.com/thezigp
 
 See [ht813-interop.md](ht813-interop.md) for how Grandstream HT813 gateways address calls,
 negotiate T.38 and pass caller ID, and what that means for the relay.
+
+## Planned: web portal (after the queue and inbound delivery)
+
+- **Pages:** send a fax (upload PDF/TIFF, one or more numbers or a contact, optional cover note;
+  same queue, dial policy and routes as email); inbound log with every destination's result (UNC
+  folder, SharePoint link, printer, email) plus view/download/reprint/forward; outbound log per
+  destination; filters. Backed by a local database; the SharePoint log is an optional mirror.
+- **Two listeners, never mixed:**
+  - *LAN listener:* Windows Integrated Authentication on domain networks (no login prompt, still
+    identifies the user), or a local password; optional allowed address ranges.
+  - *External listener:* Microsoft 365 (Entra ID, single-tenant, app roles Viewer/Sender, MFA and
+    Conditional Access apply) or Google (Workspace domain enforced) sign-in only. No setting
+    disables sign-in here. Forwarded headers are trusted only from configured proxies.
+  - Tunnels and port forwards must target the external listener only: a tunnel on the same host
+    makes every request look local.
+- **External access options:** Cloudflare Tunnel (optionally with Cloudflare Access), Microsoft
+  Entra Application Proxy (needs Entra ID P1), or port forward with HTTPS (Let's Encrypt or own
+  certificate). Recommended in that order of exposure: tunnel/app proxy first, port forward last.
+- **Hardening:** secure cookies, CSRF protection, login rate limiting, audit log of view/download/send.
