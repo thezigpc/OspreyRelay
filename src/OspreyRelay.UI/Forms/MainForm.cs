@@ -30,6 +30,7 @@ public class MainForm : Form
     private Button _btnFileRules = null!;
     private Button _btnUnrouted = null!;
     private Button _btnFtpBridge = null!;
+    private Button _btnFax = null!;
     private Button _btnServiceInstall = null!;
     private Button _btnServiceStart = null!;
     private Button _btnOpenLog = null!;
@@ -142,6 +143,7 @@ public class MainForm : Form
         _btnFileRules      = ToolBtn("Rules…");
         _btnUnrouted       = ToolBtn("Unrouted…");
         _btnFtpBridge      = ToolBtn("FTP Bridge…");
+        _btnFax            = ToolBtn("Fax…");
         _btnServiceInstall = ToolBtn("Install Service");
         _btnServiceStart   = ToolBtn("Start Service");
         _btnOpenLog        = ToolBtn("Open Log Folder");
@@ -155,6 +157,7 @@ public class MainForm : Form
         _btnFileRules.Click      += (_, _) => OpenFileRules();
         _btnUnrouted.Click       += (_, _) => OpenUnroutedFolder();
         _btnFtpBridge.Click      += (_, _) => OpenFtpBridge();
+        _btnFax.Click            += (_, _) => OpenFax();
         _btnServiceInstall.Click += (_, _) => ToggleServiceInstall();
         _btnServiceStart.Click   += (_, _) => ToggleServiceRunning();
         _btnOpenLog.Click        += (_, _) =>
@@ -170,7 +173,7 @@ public class MainForm : Form
         });
         row2.Controls.AddRange(new Control[]
         {
-            _btnFtpBridge, _btnServiceInstall, _btnServiceStart, _btnOpenLog, _btnTestSend, _btnDebugMode
+            _btnFtpBridge, _btnFax, _btnServiceInstall, _btnServiceStart, _btnOpenLog, _btnTestSend, _btnDebugMode
         });
         pnlTools.Controls.Add(row1);
         pnlTools.Controls.Add(row2);
@@ -406,6 +409,18 @@ public class MainForm : Form
         using var form = new FtpBridgeForm(_configManager, _logger);
         if (form.ShowDialog(this) == DialogResult.OK && _connection.IsRunning)
         {
+            StopRelay();
+            _configManager.Load();
+            StartRelay();
+        }
+    }
+
+    private void OpenFax()
+    {
+        using var form = new FaxSettingsForm(_configManager);
+        if (form.ShowDialog(this) == DialogResult.OK && _connection.IsRunning)
+        {
+            // Fax settings are read when the relay starts.
             StopRelay();
             _configManager.Load();
             StartRelay();
