@@ -6,4 +6,7 @@ public class ReceivedEmail
     public List<string> EnvelopeTo { get; set; } = new();
     public byte[] RawData { get; set; } = Array.Empty<byte>();
     public DateTime ReceivedAt { get; set; } = DateTime.UtcNow;
+
+    /// <summary>True when the client logged in with SMTP AUTH. Outbound fax policy uses it.</summary>
+    public bool Authenticated { get; set; }
 }

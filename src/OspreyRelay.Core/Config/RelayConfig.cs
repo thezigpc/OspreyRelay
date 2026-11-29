@@ -136,6 +136,9 @@ public class RelayConfig
     [JsonIgnore]
     public string SmarthostPassword { get; set; } = "";
 
+    // ── Fax module (off by default) ──────────────────────────────────────────
+    public FaxConfig Fax { get; set; } = new();
+
     [JsonIgnore]
     public bool IsConfigured =>
         !string.IsNullOrWhiteSpace(TenantId) &&
