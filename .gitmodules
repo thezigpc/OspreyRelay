@@ -1,0 +1,3 @@
+[submodule "external/FaxRouter"]
+	path = external/FaxRouter
+	url = https://github.com/thezigpc/FaxRouter.git

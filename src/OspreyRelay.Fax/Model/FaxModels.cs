@@ -47,6 +47,9 @@ public sealed class FaxJob
     /// <summary>Gateways to try, in order (failover), chosen by the outbound routes.</summary>
     public List<string> Gateways { get; set; } = new();
 
+    /// <summary>Gateway used by the current attempt (set by the queue when it takes a channel).</summary>
+    public string? AttemptGateway { get; set; }
+
     /// <summary>The line the user picked to send from, if any (null = Automatic).</summary>
     public string? ChosenGateway { get; set; }
 

@@ -8,6 +8,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\OspreyRelay.Core\OspreyRelay.Core.csproj" />
+    <ProjectReference Include="..\..\external\FaxRouter\native\dotnet\FaxRouter.Sip\FaxRouter.Sip.csproj" />
   </ItemGroup>
 
 </Project>
