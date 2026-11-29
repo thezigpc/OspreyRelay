@@ -16,6 +16,7 @@ public sealed class InProcessRelayConnection : IRelayConnection
     private readonly RelayLogger _logger;
     private SmtpRelayServer? _server;
     private FtpRelayServer?  _ftpServer;
+    private OspreyRelay.Fax.FaxService? _fax;
 
     public bool IsRunning => _server?.IsRunning == true;
 
@@ -57,21 +58,30 @@ public sealed class InProcessRelayConnection : IRelayConnection
             _ftpServer.Start(cfg.FtpPort, cfg.FtpBindAddress);
         }
 
+        if (cfg.Fax.Enabled)
+        {
+            _fax = new OspreyRelay.Fax.FaxService(_config, _logger, mailSender, fileStorer);
+            try { _fax.StartAsync(ct).GetAwaiter().GetResult(); }
+            catch (Exception ex) { _logger.Error($"Fax failed to start: {ex.Message}"); _fax = null; }
+        }
+
         return Task.CompletedTask;
     }
 
-    public Task StopAsync(CancellationToken ct = default)
+    public async Task StopAsync(CancellationToken ct = default)
     {
         _server?.Stop();
         _server = null;
         _ftpServer?.Stop();
         _ftpServer = null;
-        return Task.CompletedTask;
+        if (_fax != null) await _fax.StopAsync();
+        _fax = null;
     }
 
     public void Dispose()
     {
         _server?.Stop();
         _ftpServer?.Stop();
+        _fax?.StopAsync().GetAwaiter().GetResult();
     }
 }

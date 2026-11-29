@@ -124,7 +124,8 @@ public sealed class SipFaxTransport : IFaxTransport
             CalledNumber   = call.ToUser ?? call.DialedUser,
             CalledUser     = call.DialedUser,
             CallerNumber   = call.CallerNumber,
-            CallerName     = call.CallerName,
+            // Many gateways repeat the number as the display name; keep only a real name.
+            CallerName     = call.CallerName == call.CallerNumber ? null : call.CallerName,
             DivertedFrom   = call.OriginalTarget,
             RemoteStationId = result.RemoteIdent,
             LineName       = GatewayName(call.PeerName),

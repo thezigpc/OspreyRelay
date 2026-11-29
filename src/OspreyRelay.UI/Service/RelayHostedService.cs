@@ -14,6 +14,7 @@ public class RelayHostedService : IHostedService
     private readonly SmtpRelayServer _server;
     private readonly FtpRelayServer _ftpServer;
     private readonly MessageProcessor _processor;
+    private readonly OspreyRelay.Fax.FaxService _fax;
 
     public RelayHostedService(ConfigManager configManager, RelayLogger logger)
     {
@@ -31,6 +32,7 @@ public class RelayHostedService : IHostedService
         _processor      = new MessageProcessor(routing, mailSender, fileStorer, configManager, logger);
         _server         = new SmtpRelayServer(_processor, logger);
         _ftpServer      = new FtpRelayServer(configManager, fileStorer, logger);
+        _fax            = new OspreyRelay.Fax.FaxService(configManager, logger, mailSender, fileStorer);
     }
 
     public Task StartAsync(CancellationToken cancellationToken)
@@ -88,13 +90,20 @@ public class RelayHostedService : IHostedService
             catch (Exception ex) { _logger.Error($"FTP bridge failed to start: {ex.Message}"); }
         }
 
+        // Same rule for fax: a SIP or gateway problem must not stop the email relay.
+        if (cfg.Fax.Enabled)
+        {
+            try { _fax.StartAsync(CancellationToken.None).GetAwaiter().GetResult(); }
+            catch (Exception ex) { _logger.Error($"Fax failed to start: {ex.Message}"); }
+        }
+
         return Task.CompletedTask;
     }
 
-    public Task StopAsync(CancellationToken cancellationToken)
+    public async Task StopAsync(CancellationToken cancellationToken)
     {
         _server.Stop();
         _ftpServer.Stop();
-        return Task.CompletedTask;
+        await _fax.StopAsync();
     }
 }

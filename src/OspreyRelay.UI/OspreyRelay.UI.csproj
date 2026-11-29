@@ -16,6 +16,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\OspreyRelay.Core\OspreyRelay.Core.csproj" />
+    <ProjectReference Include="..\OspreyRelay.Fax\OspreyRelay.Fax.csproj" />
   </ItemGroup>
 
 </Project>

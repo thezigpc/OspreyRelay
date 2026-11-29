@@ -1,0 +1,195 @@
+using MimeKit;
+using OspreyRelay.Core.Config;
+using OspreyRelay.Core.Logging;
+using OspreyRelay.Core.Routing;
+using OspreyRelay.Core.Smtp;
+using OspreyRelay.Core.Storage;
+using OspreyRelay.Fax.Logging;
+using OspreyRelay.Fax.Model;
+using OspreyRelay.Fax.Rendering;
+using OspreyRelay.Fax.Routing;
+using OspreyRelay.Fax.Transport;
+
+namespace OspreyRelay.Fax;
+
+/// <summary>
+/// Runs the fax module inside the relay (service or in-app): starts the SIP/T.38 transport when
+/// fax is enabled and delivers every received fax according to the inbound rules. A fax is never
+/// dropped: if no rule matches, or every destination fails, it is saved to the unrouted folder.
+/// </summary>
+public sealed class FaxService : IAsyncDisposable
+{
+    private readonly ConfigManager _config;
+    private readonly RelayLogger _logger;
+    private readonly IMailSender _mail;
+    private readonly IFileStorer _files;
+    private readonly IFaxLog? _log;
+    private IFaxTransport? _transport;
+
+    public FaxService(ConfigManager config, RelayLogger logger, IMailSender mail, IFileStorer files, IFaxLog? log = null)
+    {
+        _config = config;
+        _logger = logger;
+        _mail = mail;
+        _files = files;
+        _log = log;
+    }
+
+    public bool Running => _transport != null;
+
+    public async Task StartAsync(CancellationToken ct)
+    {
+        var fax = _config.Config.Fax;
+        if (!fax.Enabled) return;
+
+        var work = Path.Combine(Path.GetDirectoryName(_config.GetLogPath())!, "fax");
+        var transport = new SipFaxTransport(fax, _logger, work);
+        transport.FaxReceived += DeliverAsync;
+        await transport.StartAsync(ct);
+        _transport = transport;
+    }
+
+    public async Task StopAsync()
+    {
+        if (_transport == null) return;
+        await _transport.StopAsync(CancellationToken.None);
+        await _transport.DisposeAsync();
+        _transport = null;
+    }
+
+    public async ValueTask DisposeAsync() => await StopAsync();
+
+    /// <summary>Delivers one received fax. Public so tests and a future "re-deliver" button can call it.</summary>
+    public async Task<List<string>> DeliverAsync(InboundFax fax)
+    {
+        var cfg = _config.Config;
+        var from = fax.CallerNumber ?? fax.RemoteStationId ?? "unknown";
+        var results = new List<string>();
+        var pdf = FaxImaging.TiffToPdf(fax.Document.Tiff, $"Fax from {from}");
+        var fileName = FaxLogFields.InboundFileName(fax, ".pdf");
+
+        _logger.Info($"Fax received: {fax.Document.PageCount} page(s) from {from}" +
+                     $"{(fax.CallerName is { Length: > 0 } n ? $" ({n})" : "")} on {fax.LineName ?? "?"} " +
+                     $"to {fax.CalledUser ?? fax.CalledNumber ?? "?"}{(fax.Partial ? " — INCOMPLETE" : "")}");
+
+        var rule = InboundFaxRouter.Match(fax, cfg.Fax.InboundRules);
+        if (rule == null)
+        {
+            _logger.Warning($"Fax: no inbound rule matches called user '{fax.CalledUser}' / number '{fax.CalledNumber}' " +
+                            $"on gateway '{fax.LineName}'. Saved to the unrouted folder.");
+            results.Add("unrouted: " + SaveUnrouted(fileName, pdf));
+            await LogAsync(fax, pdf);
+            return results;
+        }
+
+        int ok = 0;
+        async Task Try(string what, Func<Task<string>> action)
+        {
+            try { results.Add($"{what}: {await action()}"); ok++; }
+            catch (Exception ex)
+            {
+                results.Add($"{what}: FAILED — {ex.Message}");
+                _logger.Error($"Fax from {from} → {what} failed: {ex.Message}");
+            }
+        }
+
+        var vars = new PathVariableContext
+        {
+            Date = fax.ReceivedUtc.ToLocalTime().ToString("yyyy-MM-dd"),
+            DateTime = fax.ReceivedUtc.ToLocalTime().ToString("yyyy-MM-dd_HHmmss"),
+            From = from, To = fax.CalledUser ?? fax.CalledNumber ?? "", Subject = $"Fax from {from}",
+        };
+
+        if (!string.IsNullOrWhiteSpace(rule.SaveFolder))
+            await Try("folder", () => SaveToFolder(rule.SaveFolder, vars, fileName, pdf));
+        if (rule.DestinationType == FileDestinationType.LocalFolder && !string.IsNullOrWhiteSpace(rule.FolderPath))
+            await Try("folder", () => SaveToFolder(rule.FolderPath, vars, fileName, pdf));
+        if (!string.IsNullOrWhiteSpace(rule.PrinterName))
+            await Try("printer", () => { FaxImaging.Print(fax.Document.Tiff, rule.PrinterName, fileName); return Task.FromResult(rule.PrinterName); });
+        if (rule.DestinationType == FileDestinationType.EmailRelay && !string.IsNullOrWhiteSpace(rule.EmailTo))
+            await Try("email", () => EmailAsync(fax, rule.EmailTo, from, fileName, pdf));
+        if (rule.DestinationType is FileDestinationType.OneDrive or FileDestinationType.SharePoint or FileDestinationType.GoogleDrive)
+            await Try(rule.DestinationType.ToString(), async () =>
+            {
+                var decision = new FtpRouteDecision
+                {
+                    DestinationType = rule.DestinationType,
+                    OneDriveUser = string.IsNullOrWhiteSpace(rule.OneDriveUser) ? null : rule.OneDriveUser,
+                    DriveId = string.IsNullOrWhiteSpace(rule.LibraryDriveId) ? null : rule.LibraryDriveId,
+                    FolderPath = string.IsNullOrWhiteSpace(rule.FolderPath) ? "/Faxes" : rule.FolderPath,
+                    FilenameTemplate = string.IsNullOrWhiteSpace(rule.FilenameTemplate) ? null : rule.FilenameTemplate,
+                    MatchSource = $"fax:{rule.Name}",
+                };
+                await _files.StoreRawFileAsync(fileName, pdf, decision, vars, CancellationToken.None);
+                return decision.FolderPath + "/" + fileName;
+            });
+
+        if (ok == 0)
+        {
+            var where = SaveUnrouted(fileName, pdf);
+            results.Add("unrouted: " + where);
+            _logger.Warning($"Fax from {from}: rule '{rule.Name}' delivered nowhere; saved to {where}.");
+        }
+        else
+            _logger.Success($"Fax from {from} delivered by rule '{rule.Name}': {string.Join("; ", results)}");
+
+        await LogAsync(fax, pdf);
+        return results;
+    }
+
+    private Task<string> SaveToFolder(string template, PathVariableContext vars, string fileName, byte[] pdf)
+    {
+        var folder = LocalFileStorer.ResolveFolder(template, LocalFileStorer.ResolveLocal(template, vars, " "));
+        Directory.CreateDirectory(folder);
+        var path = Path.Combine(folder, EmailFilePlan.SafeName(fileName));
+        for (int i = 1; File.Exists(path); i++)
+            path = Path.Combine(folder, $"{Path.GetFileNameWithoutExtension(fileName)} ({i}).pdf");
+        File.WriteAllBytes(path + ".partial", pdf);
+        File.Move(path + ".partial", path);
+        return Task.FromResult(path);
+    }
+
+    private async Task<string> EmailAsync(InboundFax fax, string to, string from, string fileName, byte[] pdf)
+    {
+        var cfg = _config.Config;
+        var sender = string.IsNullOrWhiteSpace(cfg.FallbackSenderEmail) ? "fax@osprey-relay.local" : cfg.FallbackSenderEmail;
+        var msg = new MimeMessage();
+        msg.From.Add(new MailboxAddress("Fax", sender));
+        foreach (var addr in to.Split(',', ';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            msg.To.Add(MailboxAddress.Parse(addr));
+        msg.Subject = $"Fax from {(fax.CallerName is { Length: > 0 } n ? $"{n} " : "")}{from} ({fax.Document.PageCount} page{(fax.Document.PageCount == 1 ? "" : "s")})";
+        var body = new BodyBuilder
+        {
+            TextBody = $"Fax received {fax.ReceivedUtc.ToLocalTime():yyyy-MM-dd HH:mm}\n" +
+                       $"From: {from}{(fax.CallerName is { Length: > 0 } c ? $" ({c})" : "")}\n" +
+                       $"Station ID: {fax.RemoteStationId ?? "-"}\n" +
+                       $"To: {fax.CalledUser ?? fax.CalledNumber ?? "-"} via {fax.LineName ?? "-"}\n" +
+                       $"Pages: {fax.Document.PageCount}{(fax.Partial ? "  (INCOMPLETE — the call ended early)" : "")}\n"
+        };
+        body.Attachments.Add(fileName, pdf, new ContentType("application", "pdf"));
+        msg.Body = body.ToMessageBody();
+
+        using var ms = new MemoryStream();
+        await msg.WriteToAsync(ms);
+        var email = new ReceivedEmail { EnvelopeFrom = sender, EnvelopeTo = msg.To.Mailboxes.Select(m => m.Address).ToList(), RawData = ms.ToArray() };
+        await _mail.SendAsync(email, new RouteDecision { Type = FileDestinationType.EmailRelay, MatchSource = "fax" }, CancellationToken.None);
+        return to;
+    }
+
+    private string SaveUnrouted(string fileName, byte[] pdf)
+    {
+        var dir = Path.Combine(_config.GetUnroutedDir(_config.Config.UnroutedLocalPath), "Fax");
+        Directory.CreateDirectory(dir);
+        var path = Path.Combine(dir, EmailFilePlan.SafeName(fileName));
+        for (int i = 1; File.Exists(path); i++) path = Path.Combine(dir, $"{Path.GetFileNameWithoutExtension(fileName)} ({i}).pdf");
+        File.WriteAllBytes(path, pdf);
+        return path;
+    }
+
+    private async Task LogAsync(InboundFax fax, byte[] pdf)
+    {
+        if (_log == null) return;
+        try { await _log.LogInboundAsync(fax, pdf, CancellationToken.None); }
+        catch (Exception ex) { _logger.Warning($"Fax log: {ex.Message}"); }
+    }
+}
