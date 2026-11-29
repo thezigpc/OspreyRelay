@@ -39,11 +39,13 @@ Native fax engine (SpanDSP x64 build + .NET wrapper): https://github.com/thezigp
 - **Fax engine: SpanDSP**, built as an x64 `libspandsp.dll` shipped beside the exe (LGPL-2.1:
   separate, replaceable DLL, licence and source offer included; never inside the single-file
   bundle). Called by P/Invoke: `t38_terminal` for T.38, `fax` for G.711 audio.
-- **SIP: our own minimal implementation is the recommendation** (pending sign-off). Gateways such
-  as the HT813 need only static peering: INVITE, re-INVITE to T.38, ACK, BYE, OPTIONS, over UDP —
-  no registration, NAT or TLS. SIPSorcery was ruled out by a non-OSI use-restriction clause in its
-  licence; OPAL/PTLib is a large C++ build under MPL-1.0. UDPTL framing is ours either way.
-- **Native pieces live in their own repo** (FaxRouter), consumed here as a DLL/package.
+- **SIP: our own minimal implementation** (approved). Gateways such as the HT813 need only static
+  peering: INVITE, re-INVITE to T.38, ACK, BYE, CANCEL, OPTIONS, over UDP — no registration, NAT or
+  TLS. SIPSorcery was ruled out by a non-OSI use-restriction clause in its licence; OPAL/PTLib is a
+  large C++ build under MPL-1.0. UDPTL framing is ours either way.
+- **The whole T.38 transport (SIP, UDPTL, SpanDSP wrapper) lives in FaxRouter** (MIT licence),
+  consumed here as a library; Osprey adds a thin `IFaxTransport` adapter and keeps routing, queue,
+  receipts and logging.
 - **Changes to upstream projects** go in a fork, offered upstream only where the project accepts
   AI-assisted contributions.
 
