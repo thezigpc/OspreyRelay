@@ -108,3 +108,18 @@ negotiate T.38 and pass caller ID, and what that means for the relay.
   Entra Application Proxy (needs Entra ID P1), or port forward with HTTPS (Let's Encrypt or own
   certificate). Recommended in that order of exposure: tunnel/app proxy first, port forward last.
 - **Hardening:** secure cookies, CSRF protection, login rate limiting, audit log of view/download/send.
+- **Guided setup:** the app walks the admin through each external access option (tunnel, app proxy,
+  port forward), including the app registration / Google client and a reachability test.
+- **Send from a chosen line:** the send page offers the lines the user may use ("Send from"), or
+  Automatic (normal outbound routes and failover). Per-line permissions by Entra/Google/AD group also
+  scope the inbound log. A chosen line that is busy retries on the same line by default.
+
+## Planned: internet T.38 providers (after HT813 support)
+
+SIP trunks from fax-capable providers, configured like gateways with credentials
+(`SipFaxGateway.Register`, `Username`, `PasswordEncrypted`). Needs in the SIP layer: REGISTER with
+refresh, digest auth on REGISTER and INVITE, NAT handling (rport, public address for
+Contact/Via/SDP, keepalives, STUN later), inbound identification by registration or provider
+address ranges, the called number from the To header or Request-URI, optional TLS and DNS SRV,
+and the provider's channel limit. T.38 quality varies by provider: ship a known-good list and a
+built-in test fax (e.g. to a fax-back service).
