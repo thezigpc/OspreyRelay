@@ -18,7 +18,8 @@ public enum NoMatchBehavior
 }
 
 // ── File storage options ──────────────────────────────────────────────────────
-public enum FileDestinationType { EmailRelay, OneDrive, SharePoint, SmarthostRelay, GoogleDrive }
+// Stored as numbers in config.json: only ever append new values at the end.
+public enum FileDestinationType { EmailRelay, OneDrive, SharePoint, SmarthostRelay, GoogleDrive, LocalFolder }
 
 /// <summary>
 /// Resolved smarthost connection parameters passed through RouteDecision so MessageProcessor

@@ -16,6 +16,7 @@ public class MessageProcessor
     private readonly RoutingEngine _routing;
     private readonly IMailSender _mailSender;
     private readonly IFileStorer _fileStorer;
+    private readonly Storage.LocalFileStorer _localStorer;
     private readonly ConfigManager _configManager;
     private readonly RelayLogger _logger;
 
@@ -29,6 +30,7 @@ public class MessageProcessor
         _routing      = routing;
         _mailSender   = mailSender;
         _fileStorer   = fileStorer;
+        _localStorer  = new Storage.LocalFileStorer(configManager, logger);
         _configManager = configManager;
         _logger       = logger;
     }
@@ -122,8 +124,18 @@ public class MessageProcessor
 
                 case FileDestinationType.OneDrive:
                 case FileDestinationType.SharePoint:
+                case FileDestinationType.GoogleDrive:
                     await _fileStorer.StoreAsync(email, decision, ct);
                     break;
+
+                case FileDestinationType.LocalFolder:
+                    // Local and network folders work the same in every edition.
+                    await _localStorer.StoreAsync(email, decision, ct);
+                    break;
+
+                default:
+                    // Never accept a message and then drop it silently.
+                    throw new InvalidOperationException($"Unsupported destination '{decision.Type}'.");
             }
 
             return ProcessResult.Ok();
