@@ -47,6 +47,16 @@ public sealed class FaxJob
     /// <summary>Gateways to try, in order (failover), chosen by the outbound routes.</summary>
     public List<string> Gateways { get; set; } = new();
 
+    /// <summary>The line the user picked to send from, if any (null = Automatic).</summary>
+    public string? ChosenGateway { get; set; }
+
+    /// <summary>
+    /// When a line was chosen and it is busy or the call fails, the sender allowed the fax to go out
+    /// on another permitted line instead (the recipient then sees that line's caller ID).
+    /// Off by default: the job waits and retries on the chosen line.
+    /// </summary>
+    public bool AllowFallback { get; set; }
+
     /// <summary>Caller ID to present, if the route sets one.</summary>
     public string? CallerId { get; set; }
 

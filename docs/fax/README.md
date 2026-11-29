@@ -112,7 +112,9 @@ negotiate T.38 and pass caller ID, and what that means for the relay.
   port forward), including the app registration / Google client and a reachability test.
 - **Send from a chosen line:** the send page offers the lines the user may use ("Send from"), or
   Automatic (normal outbound routes and failover). Per-line permissions by Entra/Google/AD group also
-  scope the inbound log. A chosen line that is busy retries on the same line by default.
+  scope the inbound log. A chosen line that is busy or fails retries on the same line by default;
+  the sender can tick "allow another line if busy" (FaxJob.AllowFallback), and the fax then goes out
+  on the next free line they may use, with that line's caller ID. The receipt says which line sent it.
 
 ## Planned: internet T.38 providers (after HT813 support)
 
