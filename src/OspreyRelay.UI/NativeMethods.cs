@@ -1,6 +1,6 @@
 using System.Runtime.InteropServices;
 
-namespace OspreyRelay.App;
+namespace OspreyRelay.UI;
 
 internal static class NativeMethods
 {

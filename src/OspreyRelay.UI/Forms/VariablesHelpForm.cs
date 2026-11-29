@@ -1,4 +1,4 @@
-﻿namespace OspreyRelay.WorkspaceApp.Forms;
+namespace OspreyRelay.UI.Forms;
 
 /// <summary>
 /// Reference popup listing all supported %variable% tokens for path and filename templates.

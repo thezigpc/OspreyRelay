@@ -1,10 +1,18 @@
 using System.ServiceProcess;
 using System.Text;
 using OspreyRelay.Core.Logging;
-using OspreyRelay.WorkspaceApp.Services;
+using OspreyRelay.UI.Services;
 
-namespace OspreyRelay.WorkspaceApp.Relay;
+namespace OspreyRelay.UI.Relay;
 
+/// <summary>
+/// Connects to the relay when it is running as a Windows Service.
+/// Start/stop go through the SCM; log entries are tailed from relay.log.
+///
+/// Upgrade path to named pipe: replace FileSystemWatcher + file-read logic with
+/// a NamedPipeClientStream that reads LogEntry messages serialised by the service.
+/// The IRelayConnection interface stays unchanged, so MainForm needs no edits.
+/// </summary>
 public sealed class ServiceRelayConnection : IRelayConnection
 {
     private readonly string _logFilePath;
@@ -24,6 +32,10 @@ public sealed class ServiceRelayConnection : IRelayConnection
 
     private const int HistoryLines = 150;
 
+    /// <summary>
+    /// Replays the last 150 lines from the log file so the GUI shows recent
+    /// activity on open, then begins watching for new writes.
+    /// </summary>
     public void Open()
     {
         LoadHistory(HistoryLines);
@@ -36,6 +48,7 @@ public sealed class ServiceRelayConnection : IRelayConnection
             NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.Size,
             EnableRaisingEvents = true
         };
+        // Changed can fire multiple times per write — _logPosition makes reads idempotent
         _watcher.Changed += (_, _) => ReadNewLines();
     }
 
@@ -61,9 +74,16 @@ public sealed class ServiceRelayConnection : IRelayConnection
 
     public void Dispose() => Close();
 
+    // ── Log tailing ────────────────────────────────────────────────────────────
+
     private void LoadHistory(int maxLines)
     {
-        if (!File.Exists(_logFilePath)) { _logPosition = 0; return; }
+        if (!File.Exists(_logFilePath))
+        {
+            _logPosition = 0;
+            return;
+        }
+
         try
         {
             string content;
@@ -74,10 +94,13 @@ public sealed class ServiceRelayConnection : IRelayConnection
                 using var reader = new StreamReader(fs, Encoding.UTF8, leaveOpen: true);
                 content = reader.ReadToEnd();
             }
-            foreach (var line in content.Split('\n', StringSplitOptions.RemoveEmptyEntries).TakeLast(maxLines))
+
+            var lines = content.Split('\n', StringSplitOptions.RemoveEmptyEntries);
+            foreach (var line in lines.TakeLast(maxLines))
             {
                 var entry = ParseLine(line.TrimEnd('\r'));
-                if (entry != null) LogReceived?.Invoke(this, entry);
+                if (entry != null)
+                    LogReceived?.Invoke(this, entry);
             }
         }
         catch { _logPosition = 0; }
@@ -86,32 +109,50 @@ public sealed class ServiceRelayConnection : IRelayConnection
     private void ReadNewLines()
     {
         if (!File.Exists(_logFilePath)) return;
+
         lock (_readLock)
         {
             try
             {
-                using var fs = new FileStream(_logFilePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-                if (fs.Length < _logPosition) _logPosition = 0;
+                using var fs = new FileStream(
+                    _logFilePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+
+                if (fs.Length < _logPosition)
+                    _logPosition = 0; // log was rotated / truncated
+
                 fs.Seek(_logPosition, SeekOrigin.Begin);
+
                 using var reader = new StreamReader(fs, Encoding.UTF8, detectEncodingFromByteOrderMarks: false);
                 string? line;
                 while ((line = reader.ReadLine()) != null)
                 {
                     var entry = ParseLine(line);
-                    if (entry != null) LogReceived?.Invoke(this, entry);
+                    if (entry != null)
+                        LogReceived?.Invoke(this, entry);
                 }
+
                 _logPosition = fs.Position;
             }
-            catch { }
+            catch { /* file may be briefly locked by the service writer */ }
         }
     }
 
+    // Format written by RelayLogger: "yyyy-MM-dd HH:mm:ss [Level  ] Message"
+    //   [0..18]  timestamp (19 chars)
+    //   [19]     space
+    //   [20]     [
+    //   [21..27] level padded to 7 chars
+    //   [28]     ]
+    //   [29]     space
+    //   [30..]   message
     private static LogEntry? ParseLine(string line)
     {
         if (line.Length < 31) return null;
         if (!DateTime.TryParse(line[..19], out var ts)) return null;
+
         var levelStr = line[21..28].Trim();
         var message  = line[30..];
+
         var level = levelStr switch
         {
             "Debug"   => LogLevel.Debug,
@@ -121,6 +162,7 @@ public sealed class ServiceRelayConnection : IRelayConnection
             "Error"   => LogLevel.Error,
             _         => LogLevel.Info
         };
+
         return new LogEntry(ts, level, message);
     }
 }

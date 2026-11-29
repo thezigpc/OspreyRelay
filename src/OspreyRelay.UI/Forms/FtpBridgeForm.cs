@@ -1,7 +1,7 @@
 using OspreyRelay.Core.Config;
 using OspreyRelay.Core.Logging;
 
-namespace OspreyRelay.App.Forms;
+namespace OspreyRelay.UI.Forms;
 
 /// <summary>
 /// Manages the FTP bridge: general settings, per-device users, and routing rules.
@@ -327,9 +327,9 @@ public class FtpBridgeForm : Form
 
     private void AddRule()
     {
-        using var dlg = new FtpRuleEditorForm(null, _configManager, _logger);
-        if (dlg.ShowDialog(this) != DialogResult.OK || dlg.Result == null) return;
-        _rules.Add(dlg.Result);
+        var added = Edition.Current.EditFtpRule(this, null, _configManager, _logger);
+        if (added == null) return;
+        _rules.Add(added);
         RefreshRuleList();
     }
 
@@ -338,10 +338,10 @@ public class FtpBridgeForm : Form
         var idx = _lvRules.SelectedIndices.Count > 0 ? _lvRules.SelectedIndices[0] : -1;
         if (idx < 0) return;
 
-        using var dlg = new FtpRuleEditorForm(_rules[idx], _configManager, _logger);
-        if (dlg.ShowDialog(this) != DialogResult.OK || dlg.Result == null) return;
+        var edited = Edition.Current.EditFtpRule(this, _rules[idx], _configManager, _logger);
+        if (edited == null) return;
 
-        _rules[idx] = dlg.Result;
+        _rules[idx] = edited;
         RefreshRuleList();
     }
 

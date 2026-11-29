@@ -1,6 +1,6 @@
 using OspreyRelay.Core.Config;
 
-namespace OspreyRelay.App.Forms;
+namespace OspreyRelay.UI.Forms;
 
 public class FtpUserEditorForm : Form
 {

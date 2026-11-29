@@ -3,14 +3,14 @@ using System.Diagnostics;
 using System.Security.Principal;
 using System.ServiceProcess;
 
-namespace OspreyRelay.App.Services;
+namespace OspreyRelay.UI.Services;
 
 public static class WindowsServiceManager
 {
-    public const string ServiceName = "OspreyRelay365";
-    private const string ServiceDisplay = "Osprey Relay for M365";
-    private const string ServiceDescription =
-        "Routes SMTP email from local devices through Microsoft 365 via the Graph API.";
+    // Each edition installs its own service, so editions can run side by side.
+    public static string ServiceName => Edition.Current.ProductId;
+    private static string ServiceDisplay => Edition.Current.ProductName;
+    private static string ServiceDescription => Edition.Current.ServiceDescription;
 
     // Command-line switches this executable accepts when relaunched elevated.
     public const string InstallArg   = "--installservice";

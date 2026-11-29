@@ -1,6 +1,6 @@
 using OspreyRelay.Core.Config;
 
-namespace OspreyRelay.App.Forms;
+namespace OspreyRelay.UI.Forms;
 
 /// <summary>
 /// Operational settings form — relay endpoint, email options, SMTP auth, and smarthost failover.
@@ -21,9 +21,7 @@ public class RelaySettingsForm : Form
     private TextBox _txtSmtpPass = null!;
 
     // Services tab
-    private CheckBox _chkEnableEmailRelay = null!;
-    private CheckBox _chkEnableOneDrive   = null!;
-    private CheckBox _chkEnableSharePoint = null!;
+    private readonly List<(CheckBox Box, ServiceToggle Toggle)> _serviceChecks = new();
 
     // Smarthost tab
     private CheckBox _chkSmarthostEnabled = null!;
@@ -147,7 +145,7 @@ public class RelaySettingsForm : Form
         y += 4;
         Section(scroll, "Email", ref y);
 
-        _txtFallbackSender = Field(scroll, "Fallback sender email  (Microsoft 365 mailbox used when From: isn't in tenant):", ref y);
+        _txtFallbackSender = Field(scroll, "Fallback sender email  (mailbox used when From: isn't one of your organisation's addresses):", ref y);
 
         _chkSaveToSent = Check(scroll, "Save sent emails to Sent Items", ref y);
 
@@ -185,7 +183,7 @@ public class RelaySettingsForm : Form
 
         scroll.Controls.Add(new Label
         {
-            Text = "When Microsoft 365 is unreachable (HTTP 503/504), the relay attempts to deliver\n" +
+            Text = "When the cloud mail service is unreachable, the relay attempts to deliver\n" +
                    "via this smarthost instead of saving to the unrouted folder. Typically a corporate\n" +
                    "mail gateway (Barracuda, Mimecast, etc.) that queues and spools for later delivery.",
             Location = new Point(12, y), AutoSize = false, Width = 510, Height = 50,
@@ -257,9 +255,10 @@ public class RelaySettingsForm : Form
         var scroll = new Panel { Dock = DockStyle.Fill, AutoScroll = true, Padding = new Padding(12, 8, 12, 8) };
         int y = 8;
 
+        var edition = Edition.Current;
         scroll.Controls.Add(new Label
         {
-            Text = "Choose which Microsoft 365 services this relay will use. Disabling a service greys out " +
+            Text = "Choose which services this relay will use. Disabling a service greys out " +
                    "its destination options in the rule editor and routing forms.\n\n" +
                    "Smarthost delivery is always available regardless of which services are enabled.",
             Location = new Point(12, y), AutoSize = false, Width = 500, Height = 54,
@@ -267,39 +266,26 @@ public class RelaySettingsForm : Form
         });
         y += 62;
 
-        Section(scroll, "Microsoft 365 Services", ref y);
+        if (edition.ServiceToggles.Count > 0)
+            Section(scroll, edition.ServicesSectionTitle, ref y);
 
-        _chkEnableEmailRelay = Check(scroll, "Exchange Online email relay  (Mail.Send / Mail.ReadWrite permissions)", ref y);
-        scroll.Controls.Add(new Label
+        _serviceChecks.Clear();
+        foreach (var toggle in edition.ServiceToggles)
         {
-            Text = "Send and relay email via Exchange Online mailboxes.",
-            Location = new Point(30, y - 4), AutoSize = false, Width = 490, Height = 18,
-            ForeColor = Color.DimGray, Font = new Font("Segoe UI", 8.5f)
-        });
-        y += 16;
-
-        _chkEnableOneDrive = Check(scroll, "OneDrive for Business file storage  (Files.ReadWrite.All permission)", ref y);
-        scroll.Controls.Add(new Label
-        {
-            Text = "Route email attachments to individual users' OneDrive. Available in all M365 plans.",
-            Location = new Point(30, y - 4), AutoSize = false, Width = 490, Height = 18,
-            ForeColor = Color.DimGray, Font = new Font("Segoe UI", 8.5f)
-        });
-        y += 16;
-
-        _chkEnableSharePoint = Check(scroll, "SharePoint file storage  (Sites.ReadWrite.All permission)", ref y);
-        scroll.Controls.Add(new Label
-        {
-            Text = "Route to SharePoint document libraries. Requires M365 Business Standard or higher.",
-            Location = new Point(30, y - 4), AutoSize = false, Width = 490, Height = 18,
-            ForeColor = Color.DimGray, Font = new Font("Segoe UI", 8.5f)
-        });
-        y += 24;
+            _serviceChecks.Add((Check(scroll, toggle.Label, ref y), toggle));
+            scroll.Controls.Add(new Label
+            {
+                Text = toggle.Help,
+                Location = new Point(30, y - 4), AutoSize = false, Width = 490, Height = 18,
+                ForeColor = Color.DimGray, Font = new Font("Segoe UI", 8.5f)
+            });
+            y += 16;
+        }
+        y += 8;
 
         scroll.Controls.Add(new Label
         {
-            Text = "Note: After changing services, re-open the rule editor and routing forms to see the updated options.\n" +
-                   "Existing rules pointing to a disabled destination are preserved but cannot be selected for new rules.",
+            Text = edition.ServicesNote,
             Location = new Point(12, y), AutoSize = false, Width = 510, Height = 36,
             ForeColor = Color.DarkGoldenrod, Font = new Font("Segoe UI", 8.5f)
         });
@@ -332,9 +318,7 @@ public class RelaySettingsForm : Form
         _rdoSmarthostOriginalFrom.Checked  = cfg.SmarthostUseOriginalFrom;
         _rdoSmarthostFallbackFrom.Checked  = !cfg.SmarthostUseOriginalFrom;
 
-        _chkEnableEmailRelay.Checked = cfg.EnableEmailRelay;
-        _chkEnableOneDrive.Checked   = cfg.EnableOneDrive;
-        _chkEnableSharePoint.Checked = cfg.EnableSharePoint;
+        foreach (var (box, toggle) in _serviceChecks) box.Checked = toggle.Get(cfg);
 
         UpdateSmtpAuthFields();
         UpdateSmarthostFields();
@@ -361,9 +345,7 @@ public class RelaySettingsForm : Form
         cfg.SmarthostPassword       = _txtSmarthostPass.Text;
         cfg.SmarthostUseOriginalFrom = _rdoSmarthostOriginalFrom.Checked;
 
-        cfg.EnableEmailRelay  = _chkEnableEmailRelay.Checked;
-        cfg.EnableOneDrive    = _chkEnableOneDrive.Checked;
-        cfg.EnableSharePoint  = _chkEnableSharePoint.Checked;
+        foreach (var (box, toggle) in _serviceChecks) toggle.Set(cfg, box.Checked);
 
         _configManager.Save(cfg);
         DialogResult = DialogResult.OK;

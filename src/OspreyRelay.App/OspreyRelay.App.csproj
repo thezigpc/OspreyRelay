@@ -3,6 +3,7 @@
   <ItemGroup>
     <ProjectReference Include="..\OspreyRelay.Core\OspreyRelay.Core.csproj" />
     <ProjectReference Include="..\OspreyRelay.M365\OspreyRelay.M365.csproj" />
+    <ProjectReference Include="..\OspreyRelay.UI\OspreyRelay.UI.csproj" />
   </ItemGroup>
 
   <ItemGroup>

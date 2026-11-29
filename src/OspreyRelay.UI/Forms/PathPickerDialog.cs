@@ -1,4 +1,4 @@
-namespace OspreyRelay.App.Forms;
+namespace OspreyRelay.UI.Forms;
 
 /// <summary>
 /// Shell-free folder/file picker built entirely on WinForms TreeView + ListView.

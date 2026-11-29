@@ -1,12 +1,11 @@
 using Microsoft.Extensions.Hosting;
 using OspreyRelay.Core.Config;
 using OspreyRelay.Core.Ftp;
-using OspreyRelay.M365.Graph;
 using OspreyRelay.Core.Logging;
 using OspreyRelay.Core.Routing;
 using OspreyRelay.Core.Smtp;
 
-namespace OspreyRelay.App.Service;
+namespace OspreyRelay.UI.Service;
 
 public class RelayHostedService : IHostedService
 {
@@ -25,8 +24,9 @@ public class RelayHostedService : IHostedService
         // constructor, so an unloaded (blank) config would make the service fail on every start.
         _configManager.Load();
 
-        var mailSender  = new GraphMailSender(configManager, logger);
-        var fileStorer  = new GraphFileStorer(configManager, mailSender, logger);
+        var delivery    = Edition.Current.CreateDelivery(configManager, logger);
+        var mailSender  = delivery.Sender;
+        var fileStorer  = delivery.Storer;
         var routing     = new RoutingEngine(configManager);
         _processor      = new MessageProcessor(routing, mailSender, fileStorer, configManager, logger);
         _server         = new SmtpRelayServer(_processor, logger);
@@ -74,9 +74,9 @@ public class RelayHostedService : IHostedService
             _logger.Warning("config.json was damaged — restored the last good backup. " +
                             $"Damaged copy kept at {_configManager.RestoredFromBackup}");
 
-        if (!cfg.IsConfigured)
+        if (!Edition.Current.IsConfigured(cfg))
             throw new InvalidOperationException(
-                "Osprey Relay for M365 is not configured. Run the desktop app to complete setup first.");
+                $"{Edition.Current.ProductName} is not configured. Run the desktop app to complete setup first.");
 
         _server.Start(cfg.RelayPort, cfg.BindAddress, (long)cfg.MaxMessageSizeMb * 1024 * 1024,
             SmtpAuthOptions.FromConfig(cfg));

@@ -1,6 +1,6 @@
 using OspreyRelay.Core.Logging;
 
-namespace OspreyRelay.App.Relay;
+namespace OspreyRelay.UI.Relay;
 
 /// <summary>
 /// Abstraction over the relay lifecycle and log stream.

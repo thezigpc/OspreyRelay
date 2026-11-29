@@ -1,11 +1,10 @@
 using OspreyRelay.Core.Config;
 using OspreyRelay.Core.Ftp;
-using OspreyRelay.M365.Graph;
 using OspreyRelay.Core.Logging;
 using OspreyRelay.Core.Routing;
 using OspreyRelay.Core.Smtp;
 
-namespace OspreyRelay.App.Relay;
+namespace OspreyRelay.UI.Relay;
 
 /// <summary>
 /// Runs the SMTP relay server (and optionally the FTP bridge) inside the GUI process.
@@ -42,8 +41,9 @@ public sealed class InProcessRelayConnection : IRelayConnection
         if (_server?.IsRunning == true) return Task.CompletedTask;
 
         var cfg        = _config.Config;
-        var mailSender = new GraphMailSender(_config, _logger);
-        var fileStorer = new GraphFileStorer(_config, mailSender, _logger);
+        var delivery   = Edition.Current.CreateDelivery(_config, _logger);
+        var mailSender = delivery.Sender;
+        var fileStorer = delivery.Storer;
         var routing    = new RoutingEngine(_config);
         var processor  = new MessageProcessor(routing, mailSender, fileStorer, _config, _logger);
 

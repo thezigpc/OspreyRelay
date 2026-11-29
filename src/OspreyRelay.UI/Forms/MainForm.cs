@@ -3,16 +3,20 @@ using System.ServiceProcess;
 using OspreyRelay.Core.Config;
 using OspreyRelay.Core.Logging;
 using OspreyRelay.Core.Smtp;
-using OspreyRelay.WorkspaceApp.Relay;
-using OspreyRelay.WorkspaceApp.Services;
+using OspreyRelay.UI.Relay;
+using OspreyRelay.UI.Services;
 
-namespace OspreyRelay.WorkspaceApp.Forms;
+namespace OspreyRelay.UI.Forms;
 
 public class MainForm : Form
 {
     // ── Core ────────────────────────────────────────────────────────────────
-    private readonly ConfigManager _configManager = new("OspreyRelayWorkspace");
+    private readonly IRelayEdition _edition = Edition.Current;
+    private readonly ConfigManager _configManager = new(Edition.Current.ProductId);
+    // GUI-side logger (wizard, SP resolution, test send).
+    // In in-process mode this also drives the relay; in service mode it is in-memory only.
     private RelayLogger _logger = null!;
+    // The active relay connection — swap implementation here to change relay mode.
     private IRelayConnection _connection = null!;
 
     // ── Controls ────────────────────────────────────────────────────────────
@@ -41,12 +45,16 @@ public class MainForm : Form
 
         bool svcInstalled = WindowsServiceManager.IsInstalled();
 
+        // In service mode the service owns relay.log; GUI logger is in-memory only to
+        // avoid cross-process file contention.
         _logger = new RelayLogger(svcInstalled ? null : _configManager.GetLogPath())
         {
             DebugMode = _configManager.Config.DebugMode
         };
         _logger.LogReceived += OnLogReceived;
 
+        // Choose connection implementation based on whether the service is installed.
+        // To upgrade to named pipe: replace ServiceRelayConnection with NamedPipeRelayConnection.
         _connection = svcInstalled
             ? (IRelayConnection)new ServiceRelayConnection(_configManager.GetLogPath())
             : new InProcessRelayConnection(_configManager, _logger);
@@ -61,25 +69,29 @@ public class MainForm : Form
             _logger.Warning("config.json was damaged — restored the last good backup. " +
                             $"Damaged copy kept at {_configManager.RestoredFromBackup}");
 
-        if (!svcInstalled && _configManager.Config.IsWorkspaceConfigured)
+        // Auto-start only in in-process mode; service mode leaves control to the user / SCM
+        if (!svcInstalled && _edition.IsConfigured(_configManager.Config))
             StartRelay();
     }
 
     // ── UI construction ──────────────────────────────────────────────────────
     private void InitializeComponent()
     {
-        Text = "Osprey Relay for Workspace";
+        Text = _edition.ProductName;
         Size = new Size(780, 560);
         MinimumSize = new Size(760, 440);
         StartPosition = FormStartPosition.CenterScreen;
+        // Load the icon embedded in the exe via <ApplicationIcon> in the csproj.
+        // This works in all publish types (SCD, FDD) without requiring a separate Resources file.
         var exeIcon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         if (exeIcon != null) Icon = exeIcon;
 
+        // ── Status bar (top) ───────────────────────────────────────────────
         _pnlStatusBar = new Panel
         {
             Dock = DockStyle.Top,
             Height = 64,
-            BackColor = Color.FromArgb(20, 50, 30),
+            BackColor = _edition.StatusBarColor,
             Padding = new Padding(12, 0, 12, 0)
         };
         _lblRunState = new Label
@@ -93,13 +105,15 @@ public class MainForm : Form
         _lblDetails = new Label
         {
             Font = new Font("Segoe UI", 9),
-            ForeColor = Color.FromArgb(180, 200, 180),
-            Text = "Not configured — click Configure to upload your service account key",
+            ForeColor = _edition.StatusTextColor,
+            Text = _edition.NotConfiguredHint,
             AutoSize = true,
             Location = new Point(14, 40)
         };
         _pnlStatusBar.Controls.AddRange(new Control[] { _lblRunState, _lblDetails });
 
+        // ── Toolbar ────────────────────────────────────────────────────────
+        // Two fixed rows — row 1: primary controls, row 2: service/tools
         var pnlTools = new Panel
         {
             Dock = DockStyle.Top,
@@ -122,7 +136,7 @@ public class MainForm : Form
         };
 
         _btnStartStop      = ToolBtn("Start Relay");
-        _btnConfigure      = ToolBtn("Configure…");
+        _btnConfigure      = ToolBtn(_edition.ConfigureButtonText);
         _btnSettings       = ToolBtn("Settings…");
         _btnRouting        = ToolBtn("Email Routes…");
         _btnFileRules      = ToolBtn("Rules…");
@@ -161,6 +175,7 @@ public class MainForm : Form
         pnlTools.Controls.Add(row1);
         pnlTools.Controls.Add(row2);
 
+        // ── Log area ────────────────────────────────────────────────────────
         _rtbLog = new RichTextBox
         {
             Dock = DockStyle.Fill,
@@ -184,6 +199,7 @@ public class MainForm : Form
         pnlLog.Controls.Add(_rtbLog);
         pnlLog.Controls.Add(lblLogTitle);
 
+        // ── Config path strip (bottom) ──────────────────────────────────────
         var pnlConfigPath = new Panel
         {
             Dock = DockStyle.Bottom,
@@ -230,15 +246,17 @@ public class MainForm : Form
             Text = "v" + Application.ProductVersion.Split('+')[0]
         });
 
+        // ── Compose layout (add in reverse dock order) ──────────────────────
         Controls.Add(pnlLog);
         Controls.Add(pnlTools);
         Controls.Add(_pnlStatusBar);
         Controls.Add(pnlConfigPath);
 
+        // ── System tray ─────────────────────────────────────────────────────
         _trayIcon = new NotifyIcon
         {
             Icon = exeIcon != null ? new Icon(exeIcon, 16, 16) : SystemIcons.Application,
-            Text = "Osprey Relay for Workspace",
+            Text = _edition.ProductName,
             Visible = true
         };
         var trayMenu = new ContextMenuStrip();
@@ -249,6 +267,7 @@ public class MainForm : Form
         _trayIcon.ContextMenuStrip = trayMenu;
         _trayIcon.DoubleClick += (_, _) => { Show(); WindowState = FormWindowState.Normal; Activate(); };
 
+        // ── Service status refresh ───────────────────────────────────────────
         _statusTimer = new System.Windows.Forms.Timer { Interval = 5000 };
         _statusTimer.Tick += (_, _) => { RefreshServiceButtons(); UpdateStatusBar(); };
         _statusTimer.Start();
@@ -259,7 +278,7 @@ public class MainForm : Form
             {
                 e.Cancel = true;
                 Hide();
-                _trayIcon.ShowBalloonTip(2000, "Osprey Relay for Workspace",
+                _trayIcon.ShowBalloonTip(2000, _edition.ProductName,
                     "Running in system tray", ToolTipIcon.Info);
             }
         };
@@ -282,9 +301,9 @@ public class MainForm : Form
     {
         if (_connection.IsRunning) return;
 
-        if (_connection is InProcessRelayConnection && !_configManager.Config.IsWorkspaceConfigured)
+        if (_connection is InProcessRelayConnection && !_edition.IsConfigured(_configManager.Config))
         {
-            _logger.Warning("Relay not started — workspace credentials not configured. Use Configure…");
+            _logger.Warning("Relay not started — configuration incomplete. Use Configure…");
             return;
         }
 
@@ -321,12 +340,11 @@ public class MainForm : Form
     private void OpenWizard()
     {
         StopRelay();
-        using var wizard = new WorkspaceSetupForm(_configManager, _logger);
-        if (wizard.ShowDialog(this) == DialogResult.OK)
+        if (_edition.ShowSetup(this, _configManager, _logger))
         {
             _configManager.Load();
             UpdateStatusBar();
-            if (_configManager.Config.IsWorkspaceConfigured)
+            if (_edition.IsConfigured(_configManager.Config))
                 StartRelay();
         }
     }
@@ -367,9 +385,9 @@ public class MainForm : Form
 
     private void OpenFileRules()
     {
-        using var form = new FileRoutingRulesForm(_configManager, _logger);
-        if (form.ShowDialog(this) == DialogResult.OK && _connection.IsRunning)
+        if (_edition.ShowRoutingRules(this, _configManager, _logger) && _connection.IsRunning)
         {
+            // Routing config changed — restart so RoutingEngine picks up new rules
             StopRelay();
             _configManager.Load();
             StartRelay();
@@ -407,7 +425,10 @@ public class MainForm : Form
         _logger.DebugMode = cfg.DebugMode;
         _configManager.Save(cfg);
         UpdateDebugButton();
-        _logger.Info($"Debug mode {(cfg.DebugMode ? "enabled" : "disabled")}");
+        _logger.Info($"Debug mode {(cfg.DebugMode ? "enabled" : "disabled")} — " +
+                     (cfg.DebugMode ? "verbose output will appear in log and relay-debug.log" : "verbose output suppressed"));
+        if (_connection is ServiceRelayConnection)
+            _logger.Info("(Debug mode change takes effect after service restart)");
     }
 
     private void UpdateDebugButton()
@@ -436,13 +457,18 @@ public class MainForm : Form
                 WindowsServiceManager.Uninstall();
 
                 if (wasAdmin)
+                {
+                    // Service is now gone — restart so the GUI switches to in-process mode
                     Application.Restart();
+                }
                 else
+                {
+                    // Elevation was triggered asynchronously; user must restart manually
                     MessageBox.Show(
                         "Uninstall launched elevated. Please restart the management GUI when complete.",
                         "Service Uninstall", MessageBoxButtons.OK, MessageBoxIcon.Information);
-
-                RefreshServiceButtons();
+                    RefreshServiceButtons();
+                }
             }
             else
             {
@@ -457,8 +483,9 @@ public class MainForm : Form
                 }
                 else
                 {
+                    // Elevation triggered asynchronously
                     MessageBox.Show(
-                        "Install launched elevated. Please restart the management GUI when complete.",
+                        "Install launched elevated. Please restart the management GUI when complete to switch to service mode.",
                         "Service Install", MessageBoxButtons.OK, MessageBoxIcon.Information);
                     RefreshServiceButtons();
                 }
@@ -473,6 +500,7 @@ public class MainForm : Form
 
     private void ToggleServiceRunning()
     {
+        // Only reachable in in-process mode (_btnServiceStart is hidden in service mode)
         try
         {
             var status = WindowsServiceManager.GetStatus();
@@ -510,9 +538,9 @@ public class MainForm : Form
     {
         if (InvokeRequired) { Invoke(UpdateStatusBar); return; }
 
-        var running = _connection.IsRunning;
-        var svcMode = _connection is ServiceRelayConnection;
-        var cfg     = _configManager.Config;
+        var running  = _connection.IsRunning;
+        var svcMode  = _connection is ServiceRelayConnection;
+        var cfg      = _configManager.Config;
 
         _lblRunState.Text = running ? "RUNNING" : "STOPPED";
         _lblRunState.ForeColor = running
@@ -523,17 +551,19 @@ public class MainForm : Form
             ? (svcMode ? "Stop Service" : "Stop Relay")
             : (svcMode ? "Start Service" : "Start Relay");
 
-        _btnStartStop.Enabled = svcMode || cfg.IsWorkspaceConfigured;
+        // Disable Start in in-process mode until credentials are configured
+        _btnStartStop.Enabled = svcMode || _edition.IsConfigured(cfg);
 
         var ftpTag = cfg.FtpEnabled ? $"  ·  FTP:{cfg.FtpPort}" : "";
         _lblDetails.Text = running
             ? $"SMTP:{cfg.RelayPort}{ftpTag}  ·  Max {cfg.MaxMessageSizeMb} MB  ·  " +
-              $"Impersonating: {cfg.ImpersonationEmail}" +
+              $"Fallback: {(string.IsNullOrWhiteSpace(cfg.FallbackSenderEmail) ? "passthrough only" : cfg.FallbackSenderEmail)}  ·  " +
+              _edition.StatusDetail(cfg) +
               (svcMode ? "  ·  [Windows Service]" : "")
-            : cfg.IsWorkspaceConfigured
-                ? $"Configured  ·  SMTP:{cfg.RelayPort}{ftpTag}  ·  Impersonating: {cfg.ImpersonationEmail}" +
+            : _edition.IsConfigured(cfg)
+                ? $"Configured  ·  SMTP:{cfg.RelayPort}{ftpTag}  ·  {_edition.StatusDetail(cfg)}" +
                   (svcMode ? "  ·  [Windows Service]" : "")
-                : "Not configured — click Configure to upload your service account key";
+                : _edition.NotConfiguredHint;
     }
 
     private void RefreshServiceButtons()
@@ -545,6 +575,7 @@ public class MainForm : Form
 
         _btnServiceInstall.Text = installed ? "Uninstall Service" : "Install Service";
 
+        // In service mode _btnStartStop handles start/stop — hide the redundant button
         _btnServiceStart.Visible = !svcMode;
         _btnServiceStart.Enabled = installed && !svcMode;
         if (!svcMode)
