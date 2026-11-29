@@ -324,7 +324,8 @@ public class SmtpSession
             {
                 EnvelopeFrom = _envelopeFrom,
                 EnvelopeTo   = new List<string>(_envelopeTo),
-                RawData      = rawData
+                RawData      = rawData,
+                Authenticated = _authenticated
             };
 
             var result = await _processor.ProcessAsync(email, ct);
