@@ -14,7 +14,9 @@ public class FaxSettingsForm : Form
     private readonly ConfigManager _config;
     private readonly CheckBox _enabled;
     private readonly NumericUpDown _port;
-    private readonly TextBox _bind, _stationId;
+    private readonly TextBox _bind, _stationId, _portalGroups;
+    private readonly CheckBox _portalOn;
+    private readonly NumericUpDown _portalPort, _portalDays;
     private readonly DataGridView _gateways, _rules;
 
     public FaxSettingsForm(ConfigManager config)
@@ -23,7 +25,7 @@ public class FaxSettingsForm : Form
         var fax = JsonSerializer.Deserialize<FaxConfig>(JsonSerializer.Serialize(config.Config.Fax))!;
 
         Text = "Fax";
-        Size = new Size(900, 560);
+        Size = new Size(900, 680);
         MinimumSize = new Size(760, 460);
         StartPosition = FormStartPosition.CenterParent;
         Font = new Font("Segoe UI", 9);
@@ -44,9 +46,21 @@ public class FaxSettingsForm : Form
         general.Controls.Add(new Label { Text = "Station ID sent to remote fax machines (max 20 characters):", Location = new Point(12, y), AutoSize = true }); y += 20;
         _stationId = new TextBox { Location = new Point(12, y), Width = 220, MaxLength = 20, Text = fax.StationId };
         general.Controls.Add(_stationId); y += 40;
+
+        _portalOn = new CheckBox { Text = "Fax web portal on the local network (received-fax log, view, download, reprint)", Location = new Point(12, y), AutoSize = true, Checked = fax.Portal.Enabled };
+        general.Controls.Add(_portalOn); y += 28;
+        general.Controls.Add(new Label { Text = "Port:", Location = new Point(30, y + 3), AutoSize = true });
+        _portalPort = new NumericUpDown { Location = new Point(80, y), Width = 80, Minimum = 1, Maximum = 65535, Value = fax.Portal.Port };
+        general.Controls.Add(_portalPort);
+        general.Controls.Add(new Label { Text = "Keep faxes (days, 0 = forever):", Location = new Point(190, y + 3), AutoSize = true });
+        _portalDays = new NumericUpDown { Location = new Point(390, y), Width = 70, Minimum = 0, Maximum = 3650, Value = fax.Portal.RetentionDays };
+        general.Controls.Add(_portalDays); y += 32;
+        general.Controls.Add(new Label { Text = @"Windows groups allowed (e.g. CONTOSO\Fax Users; blank = any signed-in Windows user):", Location = new Point(30, y), AutoSize = true }); y += 20;
+        _portalGroups = new TextBox { Location = new Point(30, y), Width = 430, Text = string.Join("; ", fax.Portal.AllowedGroups) };
+        general.Controls.Add(_portalGroups); y += 40;
         general.Controls.Add(new Label
         {
-            Location = new Point(12, y), Size = new Size(820, 120), ForeColor = Color.DimGray,
+            Location = new Point(12, y), Size = new Size(820, 110), ForeColor = Color.DimGray,
             Text = "Grandstream HT813: set its Unconditional Call Forward to VoIP to <fax number> @ <this server> : <SIP port>, " +
                    "Fax Mode = T.38, Re-INVITE upon fax tone = Yes, Vocoders = PCMU/PCMA, Number of Rings = 2 (for caller ID), " +
                    "and Allow SIP from proxy only = No. Add the HT813 under Gateways with port 5062.\n\n" +
@@ -187,6 +201,10 @@ public class FaxSettingsForm : Form
         fax.SipPort = (int)_port.Value;
         fax.SipBindAddress = _bind.Text.Trim();
         fax.StationId = _stationId.Text.Trim();
+        fax.Portal.Enabled = _portalOn.Checked;
+        fax.Portal.Port = (int)_portalPort.Value;
+        fax.Portal.RetentionDays = (int)_portalDays.Value;
+        fax.Portal.AllowedGroups = _portalGroups.Text.Split(new[] { ';', ',' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList();
         fax.Gateways = gateways;
         fax.InboundRules = rules;
 

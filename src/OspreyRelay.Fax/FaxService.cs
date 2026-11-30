@@ -25,14 +25,22 @@ public sealed class FaxService : IAsyncDisposable
     private readonly IFileStorer _files;
     private readonly IFaxLog? _log;
     private IFaxTransport? _transport;
+    private Web.FaxWebPortal? _portal;
+    private readonly string _productName;
 
-    public FaxService(ConfigManager config, RelayLogger logger, IMailSender mail, IFileStorer files, IFaxLog? log = null)
+    /// <summary>Local history of received faxes (for the web portal).</summary>
+    public FaxArchive Archive { get; }
+
+    public FaxService(ConfigManager config, RelayLogger logger, IMailSender mail, IFileStorer files, IFaxLog? log = null,
+                      string productName = "Osprey Relay")
     {
         _config = config;
         _logger = logger;
         _mail = mail;
         _files = files;
         _log = log;
+        _productName = productName;
+        Archive = new FaxArchive(Path.Combine(Path.GetDirectoryName(config.GetLogPath())!, "fax", "archive"));
     }
 
     public bool Running => _transport != null;
@@ -47,10 +55,23 @@ public sealed class FaxService : IAsyncDisposable
         transport.FaxReceived += DeliverAsync;
         await transport.StartAsync(ct);
         _transport = transport;
+
+        // The portal is optional; a problem with it is logged and never stops faxing.
+        if (fax.Portal.Enabled)
+        {
+            try
+            {
+                var portal = new Web.FaxWebPortal(fax.Portal, Archive, _logger, _productName);
+                portal.Start();
+                _portal = portal;
+            }
+            catch (Exception ex) { _logger.Error($"Fax portal failed to start: {ex.Message}"); }
+        }
     }
 
     public async Task StopAsync()
     {
+        if (_portal != null) { await _portal.DisposeAsync(); _portal = null; }
         if (_transport == null) return;
         await _transport.StopAsync(CancellationToken.None);
         await _transport.DisposeAsync();
@@ -77,18 +98,22 @@ public sealed class FaxService : IAsyncDisposable
         {
             _logger.Warning($"Fax: no inbound rule matches called user '{fax.CalledUser}' / number '{fax.CalledNumber}' " +
                             $"on gateway '{fax.LineName}'. Saved to the unrouted folder.");
-            results.Add("unrouted: " + SaveUnrouted(fileName, pdf));
+            var unroutedPath = SaveUnrouted(fileName, pdf);
+            results.Add("unrouted: " + unroutedPath);
+            SafeArchive(fax, pdf, null, new() { new FaxDelivery("unrouted", unroutedPath, true) });
             await LogAsync(fax, pdf);
             return results;
         }
 
         int ok = 0;
+        var deliveries = new List<FaxDelivery>();
         async Task Try(string what, Func<Task<string>> action)
         {
-            try { results.Add($"{what}: {await action()}"); ok++; }
+            try { var target = await action(); results.Add($"{what}: {target}"); deliveries.Add(new FaxDelivery(what, target, true)); ok++; }
             catch (Exception ex)
             {
                 results.Add($"{what}: FAILED — {ex.Message}");
+                deliveries.Add(new FaxDelivery(what, "", false, ex.Message));
                 _logger.Error($"Fax from {from} → {what} failed: {ex.Message}");
             }
         }
@@ -128,11 +153,13 @@ public sealed class FaxService : IAsyncDisposable
         {
             var where = SaveUnrouted(fileName, pdf);
             results.Add("unrouted: " + where);
+            deliveries.Add(new FaxDelivery("unrouted", where, true));
             _logger.Warning($"Fax from {from}: rule '{rule.Name}' delivered nowhere; saved to {where}.");
         }
         else
             _logger.Success($"Fax from {from} delivered by rule '{rule.Name}': {string.Join("; ", results)}");
 
+        SafeArchive(fax, pdf, rule.Name, deliveries);
         await LogAsync(fax, pdf);
         return results;
     }
@@ -184,6 +211,16 @@ public sealed class FaxService : IAsyncDisposable
         for (int i = 1; File.Exists(path); i++) path = Path.Combine(dir, $"{Path.GetFileNameWithoutExtension(fileName)} ({i}).pdf");
         File.WriteAllBytes(path, pdf);
         return path;
+    }
+
+    private void SafeArchive(InboundFax fax, byte[] pdf, string? rule, List<FaxDelivery> deliveries)
+    {
+        try
+        {
+            Archive.Add(fax, pdf, rule, deliveries);
+            Archive.Prune(_config.Config.Fax.Portal.RetentionDays);
+        }
+        catch (Exception ex) { _logger.Warning($"Fax archive: {ex.Message}"); }
     }
 
     private async Task LogAsync(InboundFax fax, byte[] pdf)

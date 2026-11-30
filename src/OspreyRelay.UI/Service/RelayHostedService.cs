@@ -32,7 +32,7 @@ public class RelayHostedService : IHostedService
         _processor      = new MessageProcessor(routing, mailSender, fileStorer, configManager, logger);
         _server         = new SmtpRelayServer(_processor, logger);
         _ftpServer      = new FtpRelayServer(configManager, fileStorer, logger);
-        _fax            = new OspreyRelay.Fax.FaxService(configManager, logger, mailSender, fileStorer);
+        _fax            = new OspreyRelay.Fax.FaxService(configManager, logger, mailSender, fileStorer, productName: Edition.Current.ProductName);
     }
 
     public Task StartAsync(CancellationToken cancellationToken)

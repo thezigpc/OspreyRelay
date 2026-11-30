@@ -80,6 +80,9 @@ public class FaxConfig
     public bool AttachFirstPageToReceipt { get; set; } = true;
     public bool UseCoverSheet { get; set; } = false;
 
+    // ── Web portal (local network) ───────────────────────────────────────────
+    public FaxPortalConfig Portal { get; set; } = new();
+
     // ── Logs (SharePoint document library: one row per fax, file + columns) ──
 
     /// <summary>One row per received fax: the PDF plus caller ID and call details as columns.</summary>
@@ -173,6 +176,28 @@ public class OutboundFaxRoute
 
     /// <summary>Caller ID override for this route (e.g. a department's fax number).</summary>
     public string CallerId { get; set; } = "";
+}
+
+/// <summary>
+/// The fax web portal on the local network: received-fax log, view/download, reprint.
+/// Signs users in with Windows (Kerberos/NTLM) — no separate passwords on a domain network.
+/// </summary>
+public class FaxPortalConfig
+{
+    public bool Enabled { get; set; } = false;
+    public int Port { get; set; } = 8085;
+
+    /// <summary>Address to listen on: "+" = all addresses, or a specific LAN IP.</summary>
+    public string BindAddress { get; set; } = "+";
+
+    /// <summary>Windows/AD groups allowed in (e.g. "CONTOSO\Fax Users"). Empty = any authenticated Windows user.</summary>
+    public List<string> AllowedGroups { get; set; } = new();
+
+    /// <summary>Client addresses or CIDR ranges allowed to connect. Empty = any (the firewall decides).</summary>
+    public List<string> AllowedSources { get; set; } = new();
+
+    /// <summary>Days to keep received faxes in the portal archive. 0 = keep forever.</summary>
+    public int RetentionDays { get; set; } = 90;
 }
 
 /// <summary>A SharePoint document library used as a fax log.</summary>
