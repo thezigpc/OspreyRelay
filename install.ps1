@@ -9,6 +9,11 @@
 #   Osprey Relay for Workspace (or -Product Both):
 #     & ([scriptblock]::Create((irm https://raw.githubusercontent.com/thezigpc/OspreyRelay/main/install.ps1))) -Product Workspace
 #
+#   Osprey Relay Edge (on-premises: folders, smarthost, fax):
+#     & ([scriptblock]::Create((irm https://raw.githubusercontent.com/thezigpc/OspreyRelay/main/install.ps1))) -Product Edge
+#
+# Every edition also gets the fax engine (libspandsp.dll, LGPL-2.1) next to its executable.
+#
 # What it does:
 #   1. Installs the .NET 10 Desktop Runtime if it is missing.
 #   2. Downloads the release executable and checks it against the release's SHA256SUMS.txt.
@@ -22,7 +27,7 @@
 # Keep this file plain ASCII with no BOM so that "irm | iex" works on Windows PowerShell 5.1.
 
 param(
-    [ValidateSet('M365', 'Workspace', 'Both')]
+    [ValidateSet('M365', 'Workspace', 'Edge', 'Both')]
     [string]$Product = 'M365',
 
     # Release to install, e.g. 0.2.1. Default: the latest release.
@@ -57,6 +62,27 @@ $ospreyRelayInstaller = {
     $products = @{
         M365      = @{ Name = 'Osprey Relay for M365';      Exe = 'OspreyRelay365.exe';       Service = 'OspreyRelay365';       Data = 'OspreyRelay365' }
         Workspace = @{ Name = 'Osprey Relay for Workspace'; Exe = 'OspreyRelayWorkspace.exe'; Service = 'OspreyRelayWorkspace'; Data = 'OspreyRelayWorkspace' }
+        Edge      = @{ Name = 'Osprey Relay Edge';          Exe = 'OspreyRelayEdge.exe';      Service = 'OspreyRelayEdge';      Data = 'OspreyRelayEdge' }
+    }
+
+    # Fax engine shipped beside every edition (SpanDSP, LGPL-2.1, separate replaceable DLL).
+    function Install-FaxEngine($baseUrl, $tempDir, $sumsPath, $targetDir) {
+        $dll = Join-Path $tempDir 'libspandsp.dll'
+        try { Get-File "$baseUrl/libspandsp.dll" $dll }
+        catch { return }   # releases before fax support don't have it
+        if ($sumsPath) {
+            $expected = Get-ExpectedHash $sumsPath 'libspandsp.dll'
+            $actual = (Get-FileHash $dll -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($expected -and $actual -ne $expected) { throw 'Checksum mismatch for libspandsp.dll. Nothing else was changed.' }
+        }
+        Copy-WithRetry $dll (Join-Path $targetDir 'libspandsp.dll')
+        Unblock-File (Join-Path $targetDir 'libspandsp.dll')
+        try {
+            $notice = Join-Path $tempDir 'libspandsp-NOTICE.txt'
+            Get-File "$baseUrl/libspandsp-NOTICE.txt" $notice
+            Copy-WithRetry $notice (Join-Path $targetDir 'libspandsp-NOTICE.txt')
+        } catch { }
+        Write-Step 'Fax engine (libspandsp.dll) installed.'
     }
 
     function Write-Step($text) { Write-Host "  $text" }
@@ -219,6 +245,7 @@ $ospreyRelayInstaller = {
         if ($isUpdate) { Copy-WithRetry $target "$target.old" }
         Copy-WithRetry $download $target
         Unblock-File $target
+        Install-FaxEngine $baseUrl $tempDir $sumsPath $targetDir
 
         if ($isUpdate) { Write-Good "Updated $oldVersion -> $newVersion at $target" }
         else           { Write-Good "Installed version $newVersion to $target" }
