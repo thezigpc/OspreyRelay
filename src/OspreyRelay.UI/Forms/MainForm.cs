@@ -417,7 +417,7 @@ public class MainForm : Form
 
     private void OpenFax()
     {
-        using var form = new FaxSettingsForm(_configManager);
+        using var form = new FaxSettingsForm(_configManager, _logger);
         if (form.ShowDialog(this) == DialogResult.OK && _connection.IsRunning)
         {
             // Fax settings are read when the relay starts.

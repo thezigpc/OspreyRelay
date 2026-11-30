@@ -6,6 +6,8 @@ using OspreyRelay.Core.Smtp;
 using OspreyRelay.Core.Storage;
 using OspreyRelay.Fax.Logging;
 using OspreyRelay.Fax.Model;
+using OspreyRelay.Fax.Outbound;
+using OspreyRelay.Fax.Queue;
 using OspreyRelay.Fax.Rendering;
 using OspreyRelay.Fax.Routing;
 using OspreyRelay.Fax.Transport;
@@ -17,7 +19,7 @@ namespace OspreyRelay.Fax;
 /// fax is enabled and delivers every received fax according to the inbound rules. A fax is never
 /// dropped: if no rule matches, or every destination fails, it is saved to the unrouted folder.
 /// </summary>
-public sealed class FaxService : IAsyncDisposable
+public sealed class FaxService : IAsyncDisposable, IMessageInterceptor
 {
     private readonly ConfigManager _config;
     private readonly RelayLogger _logger;
@@ -45,6 +47,11 @@ public sealed class FaxService : IAsyncDisposable
 
     public bool Running => _transport != null;
 
+    /// <summary>The outbound queue (null until fax has started).</summary>
+    public FaxQueue? Queue => _queue;
+    private FaxQueue? _queue;
+    private FaxEmailIntake? _intake;
+
     public async Task StartAsync(CancellationToken ct)
     {
         var fax = _config.Config.Fax;
@@ -55,6 +62,16 @@ public sealed class FaxService : IAsyncDisposable
         transport.FaxReceived += DeliverAsync;
         await transport.StartAsync(ct);
         _transport = transport;
+
+        // Outbound: queue (persisted), email intake, receipts, outbound log.
+        var receipts = new FaxReceipts(_config, _logger, _mail, _productName);
+        var queue = new FaxQueue(_config, _logger, work, (job, token) => SendAttemptAsync(job, token));
+        queue.JobChanged += LogOutboundAsync;
+        queue.BatchCompleted += receipts.SendBatchAsync;
+        queue.Start();
+        queue.PruneSent(fax.Portal.RetentionDays);
+        _queue = queue;
+        _intake = new FaxEmailIntake(_config, _logger, new FaxRenderer(), queue, receipts);
 
         // The portal is optional; a problem with it is logged and never stops faxing.
         if (fax.Portal.Enabled)
@@ -72,6 +89,8 @@ public sealed class FaxService : IAsyncDisposable
     public async Task StopAsync()
     {
         if (_portal != null) { await _portal.DisposeAsync(); _portal = null; }
+        _intake = null;
+        if (_queue != null) { await _queue.StopAsync(); _queue = null; }
         if (_transport == null) return;
         await _transport.StopAsync(CancellationToken.None);
         await _transport.DisposeAsync();
@@ -79,6 +98,51 @@ public sealed class FaxService : IAsyncDisposable
     }
 
     public async ValueTask DisposeAsync() => await StopAsync();
+
+    // ── Outbound ─────────────────────────────────────────────────────────────
+
+    /// <summary>Email → fax: takes mail addressed to fax recipients before the routing rules.</summary>
+    public async Task<MessageProcessor.ProcessResult?> InterceptAsync(ReceivedEmail email, CancellationToken ct)
+    {
+        var cfg = _config.Config.Fax;
+        if (!cfg.Enabled || !email.EnvelopeTo.Any(r => FaxEmailIntake.IsFaxRecipient(r, cfg))) return null;
+        if (_intake == null)
+            return MessageProcessor.ProcessResult.TempFail("Fax is not running on this relay right now. Try again later.");
+        return await _intake.HandleAsync(email, ct);
+    }
+
+    /// <summary>Queues a fax that is already rendered (web portal, SharePoint outbox, tests).</summary>
+    public async Task EnqueueAsync(IReadOnlyList<FaxJob> jobs)
+    {
+        if (_queue == null) throw new InvalidOperationException("Fax is not running.");
+        await _queue.EnqueueAsync(jobs);
+    }
+
+    private Task<FaxResult> SendAttemptAsync(FaxJob job, CancellationToken ct) =>
+        _transport is { } t ? t.SendAsync(job, ct) : throw new InvalidOperationException("The fax line is not running.");
+
+    // One log write at a time, so a job's first row is created once even if its call starts quickly.
+    private readonly SemaphoreSlim _logLock = new(1, 1);
+
+    private async Task LogOutboundAsync(FaxJob job)
+    {
+        if (_log == null) return;
+        await _logLock.WaitAsync();
+        try { await LogOutboundCoreAsync(job); }
+        finally { _logLock.Release(); }
+    }
+
+    private async Task LogOutboundCoreAsync(FaxJob job)
+    {
+        var hadRow = job.LogItemId != null;
+        byte[]? pdf = null;
+        if (!hadRow)
+        {
+            try { pdf = FaxImaging.TiffToPdf(job.Document.Tiff, $"Fax to {job.Destination}"); } catch { }
+        }
+        await _log!.LogOutboundAsync(job, pdf, CancellationToken.None);
+        if (!hadRow && job.LogItemId != null) _queue?.Save(job);
+    }
 
     /// <summary>Delivers one received fax. Public so tests and a future "re-deliver" button can call it.</summary>
     public async Task<List<string>> DeliverAsync(InboundFax fax)

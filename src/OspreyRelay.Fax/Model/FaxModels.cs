@@ -14,10 +14,15 @@ public sealed class FaxDocument
 
 public enum FaxJobState { Queued, Dialing, Sending, Succeeded, Failed, Cancelled }
 
-/// <summary>An outbound fax request. Created by the email→fax path, persisted by the queue.</summary>
+/// <summary>An outbound fax request. Created by the email→fax path, persisted by the queue
+/// (as JSON beside the TIFF, which is why <see cref="Document"/> is not serialised).</summary>
 public sealed class FaxJob
 {
     public string Id { get; init; } = Guid.NewGuid().ToString("N");
+
+    /// <summary>Jobs created from the same email (one per destination) share a batch; the receipt
+    /// is sent once every job in the batch has finished.</summary>
+    public string BatchId { get; init; } = "";
 
     /// <summary>Destination in E.164 form (+15551234567) after dial rules were applied.</summary>
     public required string Destination { get; init; }
@@ -25,7 +30,24 @@ public sealed class FaxJob
     /// <summary>Digits actually dialled, after the transport's dial plan (prefix, outside line, etc.).</summary>
     public string? DialString { get; set; }
 
-    public required FaxDocument Document { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public FaxDocument Document { get; set; } = null!;
+
+    /// <summary>Page count, stored so the job can be shown without loading its TIFF.</summary>
+    public int Pages { get; set; }
+
+    /// <summary>Where the request came from: "email", "portal", "sharepoint"...</summary>
+    public string Source { get; init; } = "email";
+
+    /// <summary>Destinations of the same request that were refused (kept on the batch's first job
+    /// so the receipt can list them).</summary>
+    public List<string> BatchNotes { get; set; } = new();
+
+    /// <summary>Gateways an attempt has already failed on (fallback tries the others first).</summary>
+    public List<string> TriedGateways { get; set; } = new();
+
+    /// <summary>Gateway that finally carried (or last attempted) the fax.</summary>
+    public string? UsedGateway { get; set; }
 
     /// <summary>Envelope sender of the email that requested the fax; receives the receipt.</summary>
     public string? RequestedBy { get; init; }

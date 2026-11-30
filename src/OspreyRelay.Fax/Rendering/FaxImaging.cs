@@ -22,13 +22,13 @@ public static class FaxImaging
         return img.GetFrameCount(FrameDimension.Page);
     }
 
-    public static byte[] TiffToPdf(byte[] tiff, string? title = null)
+    public static byte[] TiffToPdf(byte[] tiff, string? title = null, int maxPages = int.MaxValue)
     {
         var pages = new List<(int w, int h, double wPt, double hPt, byte[] data, bool invert)>();
         using (var ms = new MemoryStream(tiff))
         using (var img = Image.FromStream(ms))
         {
-            int count = img.GetFrameCount(FrameDimension.Page);
+            int count = Math.Min(maxPages, img.GetFrameCount(FrameDimension.Page));
             for (int i = 0; i < count; i++)
             {
                 img.SelectActiveFrame(FrameDimension.Page, i);

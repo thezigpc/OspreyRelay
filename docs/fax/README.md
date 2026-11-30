@@ -13,6 +13,31 @@ Native fax engine (SpanDSP x64 build + .NET wrapper): https://github.com/thezigp
   → attachments rendered to TIFF → one `FaxJob` per destination, queued → sent through the gateway
   chosen by `OutboundRoutes`, with retries and failover → receipt to the sender, row in the log.
 
+### Outbound pieces (built)
+
+- `Core/Smtp/IMessageInterceptor` — `MessageProcessor.Interceptor` sees every email before the
+  routing rules. `FaxService` implements it: fax recipients are handled, any ordinary recipients
+  on the same message are left in `EnvelopeTo` and relayed as usual. While fax is enabled but not
+  running, fax mail gets `421` (try later) — it is never relayed as email by accident.
+- `Outbound/FaxEmailIntake` — sender policy (SMTP AUTH, allowed senders; refused quietly with
+  `550`), number policy, attachment rendering, page limit, one job per number. Refusals after the
+  sender check also email the sender a "Fax NOT sent" notice (devices usually show only the code).
+- `Rendering/FaxRenderer` — PDF via Windows.Data.Pdf (built into Windows 10/11, Server 2019+),
+  TIFF/PNG/JPEG/GIF/BMP via GDI+, text pages, optional cover page. Output 1728 px wide,
+  204×196 dpi, CCITT G4. Fax-format TIFFs (copier I-Fax) keep their pixels. Photos use a
+  clustered-dot halftone: error diffusion produced 4× larger pages that took minutes to send.
+  Office files are refused ("save it as PDF").
+- `Queue/FaxQueue` — jobs on disk (`fax\queue`, then `fax\sent\yyyy\MM`), survive restarts; per-
+  gateway channel limits; busy = wait (no attempt used); `SendInSequence`; `ChosenGateway` +
+  `AllowFallback`; after a failure a job waits for a line it hasn't failed on; retries up to
+  `MaxAttempts`. `BatchCompleted` fires once per email → `Outbound/FaxReceipts`.
+- Outbound log rows (SharePoint, M365 edition) are written through `IFaxLog.LogOutboundAsync` on
+  every state change; `IRelayEdition.CreateFaxLog` supplies the log.
+
+Tested end to end on localhost (two receiving FaxRouter endpoints as gateways): policy refusals,
+mixed recipients, two numbers in parallel on two lines, dial format/prefix, receipts with page 1,
+chosen-line fallback after a failed line, queue reload after a restart.
+
 ## Layout
 
 | Path | Contents | Status |

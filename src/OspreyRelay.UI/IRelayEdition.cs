@@ -57,6 +57,16 @@ public interface IRelayEdition
     string ServicesSectionTitle { get; }
     IReadOnlyList<ServiceToggle> ServiceToggles { get; }
     string ServicesNote { get; }
+
+    /// <summary>Where fax logs go beyond the local archive (M365: SharePoint libraries). Null = none.</summary>
+    OspreyRelay.Fax.Logging.IFaxLog? CreateFaxLog(ConfigManager config, RelayLogger logger, RelayDelivery delivery) => null;
+
+    /// <summary>True when the edition can log faxes to SharePoint (shows those settings on the Fax screen).</summary>
+    bool SupportsSharePointFaxLog => false;
+
+    /// <summary>Lets the user pick a document library for a fax log. Returns its drive id and a
+    /// display name, or null if cancelled / not supported.</summary>
+    (string DriveId, string Name)? PickFaxLibrary(IWin32Window owner, ConfigManager config, RelayLogger logger) => null;
 }
 
 /// <summary>The edition the running exe was started with. Set once by <see cref="RelayAppHost"/>.</summary>

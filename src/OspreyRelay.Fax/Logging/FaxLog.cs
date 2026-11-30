@@ -79,7 +79,7 @@ public static partial class FaxLogFields
         ["Destination"]     = j.Destination,
         ["RequestedBy"]     = j.RequestedBy,
         ["FaxSubject"]      = j.Subject,
-        ["Pages"]           = j.Document.PageCount,
+        ["Pages"]           = j.Pages,
         ["PagesSent"]       = j.LastResult?.PagesSent,
         ["Attempts"]        = j.Attempts,
         ["FaxStatus"]       = j.State switch

@@ -207,6 +207,9 @@ public class FaxLibraryLog
 
     /// <summary>Drive id of the document library (picked in the UI, like other SharePoint targets).</summary>
     public string DriveId { get; set; } = "";
+
+    /// <summary>"Site / Library", shown in settings.</summary>
+    public string LibraryName { get; set; } = "";
     public string FolderPath { get; set; } = "/";
 
     /// <summary>Create any missing columns in the library on first use.</summary>

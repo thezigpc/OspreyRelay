@@ -3,7 +3,7 @@
   <!-- Shared WinForms shell (main window, settings, service host, relay connections) used by
        every Osprey Relay edition. Edition-specific parts come in through IRelayEdition. -->
   <PropertyGroup>
-    <TargetFramework>net10.0-windows</TargetFramework>
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
     <Nullable>enable</Nullable>
     <UseWindowsForms>true</UseWindowsForms>
     <ImplicitUsings>enable</ImplicitUsings>

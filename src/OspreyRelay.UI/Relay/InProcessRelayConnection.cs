@@ -60,9 +60,12 @@ public sealed class InProcessRelayConnection : IRelayConnection
 
         if (cfg.Fax.Enabled)
         {
-            _fax = new OspreyRelay.Fax.FaxService(_config, _logger, mailSender, fileStorer, productName: Edition.Current.ProductName);
+            _fax = new OspreyRelay.Fax.FaxService(_config, _logger, mailSender, fileStorer,
+                Edition.Current.CreateFaxLog(_config, _logger, delivery), Edition.Current.ProductName);
+            // Set even if fax fails to start: fax mail then gets "try again later", never relayed as email.
+            processor.Interceptor = _fax;
             try { _fax.StartAsync(ct).GetAwaiter().GetResult(); }
-            catch (Exception ex) { _logger.Error($"Fax failed to start: {ex.Message}"); _fax = null; }
+            catch (Exception ex) { _logger.Error($"Fax failed to start: {ex.Message}"); }
         }
 
         return Task.CompletedTask;

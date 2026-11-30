@@ -2,6 +2,7 @@ using System.Drawing.Printing;
 using System.Net;
 using System.Text.Json;
 using OspreyRelay.Core.Config;
+using OspreyRelay.Core.Logging;
 
 namespace OspreyRelay.UI.Forms;
 
@@ -17,11 +18,18 @@ public class FaxSettingsForm : Form
     private readonly TextBox _bind, _stationId, _portalGroups;
     private readonly CheckBox _portalOn;
     private readonly NumericUpDown _portalPort, _portalDays;
-    private readonly DataGridView _gateways, _rules;
+    private readonly DataGridView _gateways, _rules, _routes;
+    private readonly TextBox _faxDomain, _allowedSenders, _plusMailboxes, _triggers, _countries, _blocked;
+    private readonly CheckBox _requireAuth, _subjectNumbers, _sequence, _rcptOk, _rcptFail, _rcptPage, _cover;
+    private readonly NumericUpDown _maxNumbers, _maxPages, _attempts, _retryMin;
+    private readonly CheckBox? _inLogOn, _outLogOn;
+    private readonly Label? _inLogLib, _outLogLib;
+    private readonly RelayLogger? _logger;
 
-    public FaxSettingsForm(ConfigManager config)
+    public FaxSettingsForm(ConfigManager config, RelayLogger? logger = null)
     {
         _config = config;
+        _logger = logger;
         var fax = JsonSerializer.Deserialize<FaxConfig>(JsonSerializer.Serialize(config.Config.Fax))!;
 
         Text = "Fax";
@@ -65,7 +73,7 @@ public class FaxSettingsForm : Form
                    "Fax Mode = T.38, Re-INVITE upon fax tone = Yes, Vocoders = PCMU/PCMA, Number of Rings = 2 (for caller ID), " +
                    "and Allow SIP from proxy only = No. Add the HT813 under Gateways with port 5062.\n\n" +
                    "The SIP port only opens while fax is enabled. Calls are accepted only from the gateways listed here.\n" +
-                   "Sending faxes from email is configured separately (coming in the next update)."
+                   "To send a fax, email <number>@<fax domain> through this relay (see the Sending tab)."
         });
         tabs.TabPages.Add(general);
 
@@ -115,6 +123,113 @@ public class FaxSettingsForm : Form
         rulesPage.Controls.Add(Hint("The most specific matching rule wins. A fax can go to a folder, a printer and email at once. " +
                                     "Faxes no rule matches are saved to the unrouted folder — never dropped. Email uses the relay's normal sender."));
         tabs.TabPages.Add(rulesPage);
+
+        // ── Sending (email → fax) ────────────────────────────────────────────
+        var send = new TabPage("Sending") { AutoScroll = true };
+        y = 12;
+        Label L(string text, int x, int yy) { var l = new Label { Text = text, Location = new Point(x, yy + 3), AutoSize = true }; send.Controls.Add(l); return l; }
+        T(out _faxDomain, fax.FaxDomain, 200, 0);
+        L("Fax domain:", 12, y); _faxDomain.Location = new Point(200, y);
+        L("users email <number>@this domain, e.g. 5551234567@" + (fax.FaxDomain.Length > 0 ? fax.FaxDomain : "fax.local"), 410, y); y += 30;
+        _requireAuth = C("Only senders that log in to the relay (SMTP AUTH) may fax", fax.RequireSmtpAuth, ref y);
+        T(out _allowedSenders, string.Join("; ", fax.AllowedSenders), 420, 0);
+        L("Allowed senders (blank = any):", 12, y); _allowedSenders.Location = new Point(200, y);
+        L("addresses or @domain", 630, y); y += 30;
+        T(out _countries, string.Join(", ", fax.AllowedCountryCodes), 120, 0);
+        L("Country codes allowed:", 12, y); _countries.Location = new Point(200, y);
+        L($"blank = home country only (+{fax.DefaultCountryCode})", 330, y); y += 30;
+        T(out _blocked, string.Join(", ", fax.BlockedPrefixes), 420, 0);
+        L("Never dial (prefixes):", 12, y); _blocked.Location = new Point(200, y); y += 34;
+
+        _subjectNumbers = C("Accept numbers in the subject, e.g. \"[FAX:555-123-4567, 555-987-6543] Invoice\"", fax.AllowSubjectNumber, ref y);
+        T(out _triggers, string.Join("; ", fax.SubjectTriggerAddresses), 420, 0);
+        L("…for mail sent to:", 30, y); _triggers.Location = new Point(200, y); y += 30;
+        T(out _plusMailboxes, string.Join("; ", fax.PlusAddressMailboxes), 420, 0);
+        L("Plus-address mailboxes:", 12, y); _plusMailboxes.Location = new Point(200, y);
+        L("fax@contoso.com → fax+<number>@contoso.com", 630, y); y += 34;
+
+        _maxNumbers = N(fax.MaxNumbersPerMessage, 1, 100); L("Most numbers per email:", 12, y); _maxNumbers.Location = new Point(200, y);
+        _maxPages = N(fax.MaxPagesPerJob, 0, 1000); L("Most pages (0 = no limit):", 300, y); _maxPages.Location = new Point(470, y); y += 30;
+        _attempts = N(fax.MaxAttempts, 1, 10); L("Attempts per number:", 12, y); _attempts.Location = new Point(200, y);
+        _retryMin = N(fax.RetryDelayMinutes, 1, 120); L("Minutes between attempts:", 300, y); _retryMin.Location = new Point(470, y); y += 32;
+        _sequence = C("Several numbers in one email: send one at a time, in the order written", fax.SendInSequence, ref y);
+        _cover = C("Add a cover page (sender, numbers, subject and the email text)", fax.UseCoverSheet, ref y);
+        _rcptOk = C("Email the sender a receipt when the fax is sent", fax.SendReceiptOnSuccess, ref y);
+        _rcptFail = C("Email the sender when a fax fails or is refused", fax.SendReceiptOnFailure, ref y);
+        _rcptPage = C("Attach page 1 to the receipt", fax.AttachFirstPageToReceipt, ref y);
+        send.Controls.Add(new Label
+        {
+            Location = new Point(12, y + 4), Size = new Size(820, 50), ForeColor = Color.DimGray,
+            Text = "Attachments are faxed in order: PDF, TIFF, PNG/JPEG/GIF/BMP and text. Word/Excel files are refused — save them as PDF. " +
+                   "A message with no attachment faxes its text. Receipts are sent from the relay's sender address."
+        });
+        tabs.TabPages.Add(send);
+
+        CheckBox C(string text, bool value, ref int yy)
+        {
+            var c = new CheckBox { Text = text, Checked = value, Location = new Point(12, yy), AutoSize = true };
+            send.Controls.Add(c); yy += 26; return c;
+        }
+        void T(out TextBox box, string value, int width, int _) { box = new TextBox { Text = value, Width = width }; send.Controls.Add(box); }
+        NumericUpDown N(int value, int min, int max)
+        {
+            var n = new NumericUpDown { Minimum = min, Maximum = max, Value = Math.Clamp(value, min, max), Width = 70 };
+            send.Controls.Add(n); return n;
+        }
+
+        // ── Outbound routes ──────────────────────────────────────────────────
+        var routesPage = new TabPage("Outbound lines");
+        _routes = Grid();
+        AddText(_routes, "Name", "Name", 120);
+        AddText(_routes, "Prefix", "Numbers starting with (+1, +1555, * = any)", 200);
+        AddText(_routes, "Sender", "Sender (address, @domain or *)", 190);
+        AddText(_routes, "Gateways", "Gateways, in order (comma-separated)", 220);
+        AddText(_routes, "CallerId", "Caller ID", 110);
+        _routes.Columns.Add(new DataGridViewCheckBoxColumn { Name = "On", HeaderText = "On", Width = 40 });
+        foreach (var r in fax.OutboundRoutes)
+            _routes.Rows.Add(r.Name, r.DestinationPrefix, r.Sender, string.Join(", ", r.Gateways), r.CallerId, r.Enabled);
+        _routes.DefaultValuesNeeded += (_, e) => { e.Row.Cells["Prefix"].Value = "*"; e.Row.Cells["Sender"].Value = "*"; e.Row.Cells["On"].Value = true; };
+        routesPage.Controls.Add(_routes);
+        routesPage.Controls.Add(Hint("Leave empty to use every enabled gateway, in the order listed. The longest matching prefix wins; " +
+                                     "the next gateway is used when one is busy. Numbers no route covers are refused."));
+        tabs.TabPages.Add(routesPage);
+
+        // ── SharePoint log (M365) ────────────────────────────────────────────
+        if (Edition.Current.SupportsSharePointFaxLog)
+        {
+            var spPage = new TabPage("SharePoint log") { Padding = new Padding(12) };
+            int sy = 12;
+            (CheckBox, Label) LogRow(string title, FaxLibraryLog log, string which)
+            {
+                var on = new CheckBox { Text = title, Checked = log.Enabled, Location = new Point(12, sy), AutoSize = true };
+                var lib = new Label { Text = LibText(log), Location = new Point(30, sy + 28), AutoSize = true, ForeColor = Color.DimGray, Tag = log.DriveId };
+                var pick = new Button { Text = "Choose library…", Location = new Point(30, sy + 50), Width = 130 };
+                var folderLbl = new Label { Text = "Folder:", Location = new Point(175, sy + 54), AutoSize = true };
+                var folder = new TextBox { Text = log.FolderPath, Location = new Point(225, sy + 51), Width = 200, Name = which + "Folder" };
+                pick.Click += (_, _) =>
+                {
+                    if (_logger == null) return;
+                    if (Edition.Current.PickFaxLibrary(this, _config, _logger) is { } chosen)
+                    {
+                        lib.Tag = chosen.DriveId;
+                        lib.Text = chosen.Name;
+                        lib.AccessibleDescription = chosen.Name;
+                    }
+                };
+                spPage.Controls.AddRange(new Control[] { on, lib, pick, folderLbl, folder });
+                sy += 100;
+                return (on, lib);
+            }
+            (_inLogOn, _inLogLib) = LogRow("Log received faxes (one row per fax: the PDF plus caller ID, pages, line…)", fax.InboundLog, "in");
+            (_outLogOn, _outLogLib) = LogRow("Log sent faxes (one row per number, status updated as it sends)", fax.OutboundLog, "out");
+            spPage.Controls.Add(new Label
+            {
+                Location = new Point(12, sy), Size = new Size(820, 60), ForeColor = Color.DimGray,
+                Text = "Columns (Caller number, Pages, Status, …) are added to the library the first time it is used. " +
+                       "Creating columns may need the Sites.Manage.All permission; if it fails, add them by hand."
+            });
+            tabs.TabPages.Add(spPage);
+        }
 
         // ── Buttons ──────────────────────────────────────────────────────────
         var buttons = new FlowLayoutPanel { Dock = DockStyle.Bottom, FlowDirection = FlowDirection.RightToLeft, Height = 40, Padding = new Padding(6) };
@@ -186,6 +301,42 @@ public class FaxSettingsForm : Form
             });
         }
 
+        _routes.EndEdit();
+        var routes = new List<OutboundFaxRoute>();
+        foreach (DataGridViewRow row in _routes.Rows)
+        {
+            if (row.IsNewRow) continue;
+            string S(string c) => Convert.ToString(row.Cells[c].Value)?.Trim() ?? "";
+            var name = S("Name").Length > 0 ? S("Name") : $"Route {row.Index + 1}";
+            var gws = S("Gateways").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList();
+            if (gws.Count == 0) errors.Add($"Outbound line '{name}': list at least one gateway.");
+            foreach (var g in gws)
+                if (!gateways.Any(x => x.Name.Equals(g, StringComparison.OrdinalIgnoreCase)))
+                    errors.Add($"Outbound line '{name}': there is no gateway called '{g}'.");
+            var prefix = S("Prefix").Length == 0 ? "*" : S("Prefix");
+            if (prefix != "*" && !System.Text.RegularExpressions.Regex.IsMatch(prefix, @"^\+\d{1,14}$"))
+                errors.Add($"Outbound line '{name}': the prefix must be * or + and digits (e.g. +1 or +1555).");
+            routes.Add(new OutboundFaxRoute
+            {
+                Name = name, DestinationPrefix = prefix, Sender = S("Sender").Length == 0 ? "*" : S("Sender"),
+                Gateways = gws, CallerId = S("CallerId"), Enabled = row.Cells["On"].Value is true,
+            });
+        }
+
+        if (_faxDomain.Text.Trim().Contains('@') || _faxDomain.Text.Trim().Contains(' '))
+            errors.Add("The fax domain is a domain only, e.g. fax.local.");
+        var countries = Split(_countries.Text).Select(c => c.TrimStart('+')).ToList();
+        if (countries.Any(c => !c.All(char.IsAsciiDigit) || c.Length is 0 or > 3))
+            errors.Add("Country codes are 1–3 digits, e.g. 1, 44.");
+        var blocked = Split(_blocked.Text);
+        if (blocked.Any(b => !System.Text.RegularExpressions.Regex.IsMatch(b, @"^\+\d+$")))
+            errors.Add("Blocked prefixes are + and digits, e.g. +1900.");
+
+        if (_inLogOn?.Checked == true && string.IsNullOrEmpty(_inLogLib?.Tag as string))
+            errors.Add("Choose a library for the received-fax log.");
+        if (_outLogOn?.Checked == true && string.IsNullOrEmpty(_outLogLib?.Tag as string))
+            errors.Add("Choose a library for the sent-fax log.");
+
         if (_enabled.Checked && gateways.Count(g => g.Enabled) == 0)
             errors.Add("Fax is enabled but no gateway is enabled.");
         if (!IPAddress.TryParse(_bind.Text.Trim(), out _))
@@ -207,12 +358,50 @@ public class FaxSettingsForm : Form
         fax.Portal.AllowedGroups = _portalGroups.Text.Split(new[] { ';', ',' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList();
         fax.Gateways = gateways;
         fax.InboundRules = rules;
+        fax.OutboundRoutes = routes;
+
+        fax.FaxDomain = _faxDomain.Text.Trim();
+        fax.RequireSmtpAuth = _requireAuth.Checked;
+        fax.AllowedSenders = Split(_allowedSenders.Text);
+        fax.AllowedCountryCodes = countries;
+        fax.BlockedPrefixes = blocked;
+        fax.AllowSubjectNumber = _subjectNumbers.Checked;
+        fax.SubjectTriggerAddresses = Split(_triggers.Text);
+        fax.PlusAddressMailboxes = Split(_plusMailboxes.Text);
+        fax.MaxNumbersPerMessage = (int)_maxNumbers.Value;
+        fax.MaxPagesPerJob = (int)_maxPages.Value;
+        fax.MaxAttempts = (int)_attempts.Value;
+        fax.RetryDelayMinutes = (int)_retryMin.Value;
+        fax.SendInSequence = _sequence.Checked;
+        fax.UseCoverSheet = _cover.Checked;
+        fax.SendReceiptOnSuccess = _rcptOk.Checked;
+        fax.SendReceiptOnFailure = _rcptFail.Checked;
+        fax.AttachFirstPageToReceipt = _rcptPage.Checked;
+
+        void SaveLog(FaxLibraryLog log, CheckBox? on, Label? lib, string which)
+        {
+            if (on == null || lib == null) return;
+            log.Enabled = on.Checked;
+            log.DriveId = lib.Tag as string ?? "";
+            if (lib.AccessibleDescription is { Length: > 0 } n) log.LibraryName = n;
+            if (Controls.Find(which + "Folder", true).FirstOrDefault() is TextBox f)
+                log.FolderPath = f.Text.Trim().Length == 0 ? "/" : "/" + f.Text.Trim().Trim('/');
+        }
+        SaveLog(fax.InboundLog, _inLogOn, _inLogLib, "in");
+        SaveLog(fax.OutboundLog, _outLogOn, _outLogLib, "out");
 
         var cfg = _config.Config;
         cfg.Fax = fax;
         _config.Save(cfg);
         DialogResult = DialogResult.OK;
     }
+
+    private static List<string> Split(string text) =>
+        text.Split(new[] { ';', ',', '\n' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList();
+
+    private static string LibText(FaxLibraryLog log) =>
+        string.IsNullOrEmpty(log.DriveId) ? "(no library chosen)"
+        : log.LibraryName.Length > 0 ? log.LibraryName : "Library " + log.DriveId[..Math.Min(12, log.DriveId.Length)] + "…";
 
     private static DataGridView Grid() => new()
     {

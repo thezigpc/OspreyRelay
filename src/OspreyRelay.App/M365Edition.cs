@@ -45,6 +45,21 @@ public sealed class M365Edition : IRelayEdition
         return dlg.ShowDialog(owner) == DialogResult.OK ? dlg.Result : null;
     }
 
+    public bool SupportsSharePointFaxLog => true;
+
+    public (string DriveId, string Name)? PickFaxLibrary(IWin32Window owner, ConfigManager config, RelayLogger logger)
+    {
+        using var dlg = new LibraryPickerForm(config, logger);
+        return dlg.ShowDialog(owner) == DialogResult.OK ? (dlg.DriveId, dlg.LibraryName) : null;
+    }
+
+    public OspreyRelay.Fax.Logging.IFaxLog? CreateFaxLog(ConfigManager config, RelayLogger logger, RelayDelivery delivery)
+    {
+        var fax = config.Config.Fax;
+        if (!fax.InboundLog.Enabled && !fax.OutboundLog.Enabled) return null;
+        return new SharePointFaxLog(config, delivery.Sender.GetAccessTokenAsync, logger);
+    }
+
     public string ServicesSectionTitle => "Microsoft 365 Services";
 
     public IReadOnlyList<ServiceToggle> ServiceToggles { get; } = new ServiceToggle[]

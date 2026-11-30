@@ -53,8 +53,25 @@ public class MessageProcessor
 
     // ── Dispatch ──────────────────────────────────────────────────────────────
 
+    /// <summary>Optional first handler (the fax module). Set once the relay starts.</summary>
+    public IMessageInterceptor? Interceptor { get; set; }
+
     public async Task<ProcessResult> ProcessAsync(ReceivedEmail email, CancellationToken ct)
     {
+        if (Interceptor is { } interceptor)
+        {
+            ProcessResult? handled;
+            try { handled = await interceptor.InterceptAsync(email, ct); }
+            catch (Exception ex)
+            {
+                // Never relay a fax request as ordinary mail by accident: fail it so the sender knows.
+                _logger.Error($"Fax intake error for {email.EnvelopeFrom}: {ex.Message}");
+                return ProcessResult.TempFail("Fax request could not be processed: " + ex.Message);
+            }
+            if (handled != null) return handled;
+            if (email.EnvelopeTo.Count == 0) return ProcessResult.Ok();
+        }
+
         RouteDecision decision;
         try
         {
