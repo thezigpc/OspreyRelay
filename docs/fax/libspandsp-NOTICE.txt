@@ -1,0 +1,18 @@
+libspandsp.dll — fax engine used by Osprey Relay
+
+This file is SpanDSP, Copyright (C) Steve Underwood and contributors, licensed under the
+GNU Lesser General Public License version 2.1 (LGPL-2.1). It is a separate library that
+Osprey Relay loads at run time; Osprey Relay itself is not covered by the LGPL.
+
+Built from unmodified upstream sources:
+  SpanDSP        https://github.com/freeswitch/spandsp   commit 8f1e1646bdec99eac5fd2cd92c35563f736b9b89
+  libtiff 4.7.2  https://gitlab.com/libtiff/libtiff        (statically linked; libtiff licence)
+  libjpeg-turbo  https://github.com/libjpeg-turbo/libjpeg-turbo  3.2.1 (statically linked; BSD-style)
+
+Build scripts: https://github.com/thezigpc/FaxRouter (native/build/build.ps1), which works around
+an MSVC byte-order issue in SpanDSP's unaligned.h through the generated config.h only.
+
+You may replace this DLL with your own build of SpanDSP that exports the same functions.
+The LGPL-2.1 text is at https://www.gnu.org/licenses/old-licenses/lgpl-2.1.html, and the complete
+corresponding source is available from the links above. On request, the maintainers will provide
+the exact source used for this build.

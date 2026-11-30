@@ -8,7 +8,8 @@
 
 $ErrorActionPreference = "Stop"
 $ok = $true
-$exeNames = @("OspreyRelay365.exe", "OspreyRelayWorkspace.exe")
+$exeNames = @("OspreyRelay365.exe", "OspreyRelayWorkspace.exe", "OspreyRelayEdge.exe")
+$nativeDll = "external\FaxRouter\native\out\bin\libspandsp.dll"
 
 Write-Host ""
 Write-Host "=== Osprey Relay for M365 ===" -ForegroundColor Cyan
@@ -33,6 +34,35 @@ dotnet publish src\OspreyRelay.WorkspaceApp\OspreyRelay.WorkspaceApp.csproj `
   -o publish
 
 if ($LASTEXITCODE -ne 0) { $ok = $false; Write-Error "Workspace publish failed." }
+
+Write-Host ""
+Write-Host "=== Osprey Relay Edge ===" -ForegroundColor Cyan
+dotnet publish src\OspreyRelay.EdgeApp\OspreyRelay.EdgeApp.csproj `
+  -c Release `
+  -r win-x64 `
+  --self-contained false `
+  -p:PublishSingleFile=true `
+  -p:DebugType=embedded `
+  -o publish
+
+if ($LASTEXITCODE -ne 0) { $ok = $false; Write-Error "Edge publish failed." }
+
+# Fax engine (every edition): SpanDSP, LGPL-2.1, shipped as a separate, replaceable DLL.
+Write-Host ""
+Write-Host "=== Fax engine (libspandsp.dll) ===" -ForegroundColor Cyan
+if (-not (Test-Path $nativeDll)) {
+    Write-Host "Building SpanDSP from the pinned FaxRouter submodule (needs VS 2022 C++ tools and CMake)..."
+    git submodule update --init external/FaxRouter
+    & powershell -NoProfile -ExecutionPolicy Bypass -File external\FaxRouter\native\build\build.ps1
+}
+if (Test-Path $nativeDll) {
+    Copy-Item $nativeDll "publish\libspandsp.dll" -Force
+    Copy-Item "docs\fax\libspandsp-NOTICE.txt" "publish\libspandsp-NOTICE.txt" -Force
+    $exeNames += "libspandsp.dll"
+} else {
+    $ok = $false
+    Write-Error "libspandsp.dll is missing, so fax would not work. Build it with external\FaxRouter\native\build\build.ps1."
+}
 
 if ($ok) {
     if (Test-Path "check-runtime.ps1") {
@@ -59,6 +89,6 @@ if ($ok) {
     }
     Write-Host "  SHA256SUMS.txt"
     Write-Host ""
-    Write-Host "To release: upload both executables AND SHA256SUMS.txt to the GitHub release." -ForegroundColor Yellow
+    Write-Host "To release: upload the executables, libspandsp.dll, libspandsp-NOTICE.txt AND SHA256SUMS.txt." -ForegroundColor Yellow
     Write-Host "NOTE: Target machine needs .NET 10 Desktop Runtime (install.ps1 installs it automatically)." -ForegroundColor Yellow
 }
