@@ -71,14 +71,16 @@ public sealed class FaxService : IAsyncDisposable, IMessageInterceptor
         queue.Start();
         queue.PruneSent(fax.Portal.RetentionDays);
         _queue = queue;
-        _intake = new FaxEmailIntake(_config, _logger, new FaxRenderer(), queue, receipts);
+        var renderer = new FaxRenderer();
+        _intake = new FaxEmailIntake(_config, _logger, renderer, queue, receipts);
 
         // The portal is optional; a problem with it is logged and never stops faxing.
         if (fax.Portal.Enabled)
         {
             try
             {
-                var portal = new Web.FaxWebPortal(fax.Portal, Archive, _logger, _productName);
+                var submitter = new FaxSubmitter(_config, _logger, renderer, queue);
+                var portal = new Web.FaxWebPortal(fax.Portal, Archive, _logger, _productName, _config, queue, submitter);
                 portal.Start();
                 _portal = portal;
             }

@@ -38,6 +38,30 @@ Tested end to end on localhost (two receiving FaxRouter endpoints as gateways): 
 mixed recipients, two numbers in parallel on two lines, dial format/prefix, receipts with page 1,
 chosen-line fallback after a failed line, queue reload after a restart.
 
+## Portal: sending and the sent log
+
+The LAN portal (`Web/FaxWebPortal*.cs`, Windows sign-in) has these pages besides the received log:
+
+- **Send a fax** (`/send`): one or more numbers, files (PDF, TIFF, PNG, JPEG, GIF, BMP, text) and/or
+  a message, subject, optional cover page, automatic line or a chosen one (optionally with fallback),
+  optional receipt email (remembered in a cookie). Same number policy, rendering, page limit and
+  queue as email → fax, but all or nothing: if any number or file is refused, nothing is queued.
+  The sender is the Windows account; the email intake's SMTP AUTH and allowed-sender settings do not
+  apply. Outbound routes that match on sender use the receipt address as typed (not verified).
+- **Sent** (`/sent`): faxes in progress (with Cancel for those not being dialled) and finished ones
+  from every source, with search, detail and PDF view/download.
+
+Permissions (`FaxConfig.Portal`):
+
+- `AllowedGroups` / `AllowedSources` decide who can use the portal at all. **Every portal user can
+  see every fax**, received and sent.
+- `AllowSend` (default on) offers sending and cancelling; `SendGroups`, if not empty, limits both to
+  members of those Windows groups.
+- `MaxUploadMb` (default 50, config file only) limits the upload of one fax.
+
+Sends, cancellations, views and downloads are written to the relay log with the user's name.
+Sent-fax records are deleted at start-up after `RetentionDays` (0 = keep forever).
+
 ## Layout
 
 | Path | Contents | Status |

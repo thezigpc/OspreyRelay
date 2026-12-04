@@ -15,8 +15,8 @@ public class FaxSettingsForm : Form
     private readonly ConfigManager _config;
     private readonly CheckBox _enabled;
     private readonly NumericUpDown _port;
-    private readonly TextBox _bind, _stationId, _portalGroups;
-    private readonly CheckBox _portalOn;
+    private readonly TextBox _bind, _stationId, _portalGroups, _portalSendGroups;
+    private readonly CheckBox _portalOn, _portalSend;
     private readonly NumericUpDown _portalPort, _portalDays;
     private readonly DataGridView _gateways, _rules, _routes;
     private readonly TextBox _faxDomain, _allowedSenders, _plusMailboxes, _triggers, _countries, _blocked;
@@ -41,7 +41,7 @@ public class FaxSettingsForm : Form
         var tabs = new TabControl { Dock = DockStyle.Fill };
 
         // ── General ──────────────────────────────────────────────────────────
-        var general = new TabPage("General") { Padding = new Padding(12) };
+        var general = new TabPage("General") { Padding = new Padding(12), AutoScroll = true };
         int y = 12;
         _enabled = new CheckBox { Text = "Enable fax (SIP / T.38)", Location = new Point(12, y), AutoSize = true, Checked = fax.Enabled };
         general.Controls.Add(_enabled); y += 32;
@@ -55,7 +55,7 @@ public class FaxSettingsForm : Form
         _stationId = new TextBox { Location = new Point(12, y), Width = 220, MaxLength = 20, Text = fax.StationId };
         general.Controls.Add(_stationId); y += 40;
 
-        _portalOn = new CheckBox { Text = "Fax web portal on the local network (received-fax log, view, download, reprint)", Location = new Point(12, y), AutoSize = true, Checked = fax.Portal.Enabled };
+        _portalOn = new CheckBox { Text = "Fax web portal on the local network (send faxes, received and sent logs, view, download, reprint)", Location = new Point(12, y), AutoSize = true, Checked = fax.Portal.Enabled };
         general.Controls.Add(_portalOn); y += 28;
         general.Controls.Add(new Label { Text = "Port:", Location = new Point(30, y + 3), AutoSize = true });
         _portalPort = new NumericUpDown { Location = new Point(80, y), Width = 80, Minimum = 1, Maximum = 65535, Value = fax.Portal.Port };
@@ -65,7 +65,12 @@ public class FaxSettingsForm : Form
         general.Controls.Add(_portalDays); y += 32;
         general.Controls.Add(new Label { Text = @"Windows groups allowed (e.g. CONTOSO\Fax Users; blank = any signed-in Windows user):", Location = new Point(30, y), AutoSize = true }); y += 20;
         _portalGroups = new TextBox { Location = new Point(30, y), Width = 430, Text = string.Join("; ", fax.Portal.AllowedGroups) };
-        general.Controls.Add(_portalGroups); y += 40;
+        general.Controls.Add(_portalGroups); y += 32;
+        _portalSend = new CheckBox { Text = "Allow sending faxes from the portal", Location = new Point(30, y), AutoSize = true, Checked = fax.Portal.AllowSend };
+        general.Controls.Add(_portalSend); y += 28;
+        general.Controls.Add(new Label { Text = "Groups allowed to send (blank = every portal user):", Location = new Point(30, y), AutoSize = true }); y += 20;
+        _portalSendGroups = new TextBox { Location = new Point(30, y), Width = 430, Text = string.Join("; ", fax.Portal.SendGroups) };
+        general.Controls.Add(_portalSendGroups); y += 40;
         general.Controls.Add(new Label
         {
             Location = new Point(12, y), Size = new Size(820, 110), ForeColor = Color.DimGray,
@@ -356,6 +361,8 @@ public class FaxSettingsForm : Form
         fax.Portal.Port = (int)_portalPort.Value;
         fax.Portal.RetentionDays = (int)_portalDays.Value;
         fax.Portal.AllowedGroups = _portalGroups.Text.Split(new[] { ';', ',' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList();
+        fax.Portal.AllowSend = _portalSend.Checked;
+        fax.Portal.SendGroups = _portalSendGroups.Text.Split(new[] { ';', ',' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList();
         fax.Gateways = gateways;
         fax.InboundRules = rules;
         fax.OutboundRoutes = routes;

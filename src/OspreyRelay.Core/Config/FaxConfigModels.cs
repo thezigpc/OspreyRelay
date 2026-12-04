@@ -196,6 +196,15 @@ public class FaxPortalConfig
     /// <summary>Client addresses or CIDR ranges allowed to connect. Empty = any (the firewall decides).</summary>
     public List<string> AllowedSources { get; set; } = new();
 
+    /// <summary>The portal offers the send page (and cancelling queued faxes).</summary>
+    public bool AllowSend { get; set; } = true;
+
+    /// <summary>Windows/AD groups that may send and cancel faxes. Empty = every portal user.</summary>
+    public List<string> SendGroups { get; set; } = new();
+
+    /// <summary>Largest upload (all files of one fax together) the send page accepts.</summary>
+    public int MaxUploadMb { get; set; } = 50;
+
     /// <summary>Days to keep received faxes in the portal archive. 0 = keep forever.</summary>
     public int RetentionDays { get; set; } = 90;
 }

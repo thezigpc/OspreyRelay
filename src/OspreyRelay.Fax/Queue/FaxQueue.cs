@@ -27,6 +27,7 @@ public sealed class FaxQueue : IAsyncDisposable
     private readonly GatewayCapacity _capacity = new();
     private readonly Dictionary<string, FaxJob> _jobs = new();
     private readonly Dictionary<string, Task> _running = new();
+    private readonly Dictionary<string, FaxJob> _finishing = new();   // batch done, not yet in the sent folder
     private readonly object _gate = new();
     private readonly SemaphoreSlim _signal = new(0, int.MaxValue);
     private CancellationTokenSource? _cts;
@@ -101,6 +102,88 @@ public sealed class FaxQueue : IAsyncDisposable
     {
         lock (_gate) return _jobs.Values.OrderBy(j => j.CreatedUtc).ThenBy(j => j.Order).ToList();
     }
+
+    /// <summary>
+    /// Finished jobs, newest first: those in the sent folder, plus any that have finished but are not
+    /// there yet (waiting for the rest of their batch or for the receipt to go out).
+    /// <paramref name="search"/> matches destination, requester, subject or line.
+    /// <see cref="FaxJob.Document"/> is null on the returned jobs.
+    /// </summary>
+    public List<FaxJob> Sent(string? search = null, int max = 500)
+    {
+        search = search?.Trim();
+        bool Matches(FaxJob j) => string.IsNullOrEmpty(search) ||
+            new[] { j.Destination, j.RequestedBy, j.RequestedByUser, j.Subject, j.UsedGateway }
+                .Any(v => v?.Contains(search, StringComparison.OrdinalIgnoreCase) == true);
+
+        // Memory first: a job being moved while the folder is read is then seen at least once.
+        var found = new Dictionary<string, FaxJob>();
+        lock (_gate)
+            foreach (var j in _jobs.Values.Concat(_finishing.Values))
+                if (IsFinal(j.State) && Matches(j)) found[j.Id] = Snapshot(j);
+
+        int fromDisk = 0;
+        foreach (var month in SentMonths())
+        {
+            if (fromDisk >= max) break;   // older months can't hold anything newer
+            string[] files;
+            try { files = Directory.GetFiles(month, "*.json"); } catch (IOException) { continue; }
+            foreach (var file in files)
+                if (ReadRecord(file) is { } job && Matches(job)) { found[job.Id] = job; fromDisk++; }
+        }
+
+        return found.Values.OrderByDescending(j => j.CompletedUtc ?? j.CreatedUtc).Take(Math.Max(0, max)).ToList();
+    }
+
+    /// <summary>A job still in the queue or a sent one; null if unknown.</summary>
+    public FaxJob? Find(string id)
+    {
+        if (!IsJobId(id)) return null;
+        lock (_gate)
+            if (_jobs.TryGetValue(id, out var job) || _finishing.TryGetValue(id, out job)) return job;
+        foreach (var month in SentMonths())
+        {
+            var file = Path.Combine(month, id + ".json");
+            if (File.Exists(file)) return ReadRecord(file);
+        }
+        return null;
+    }
+
+    /// <summary>The fax pages of a pending or sent job; null if unknown.</summary>
+    public byte[]? GetTiff(string id)
+    {
+        if (!IsJobId(id)) return null;
+        // Queue first: a job only ever moves from there to the sent folder.
+        return ReadIfThere(Path.Combine(_queueDir, id + ".tif"))
+            ?? SentMonths().Select(m => ReadIfThere(Path.Combine(m, id + ".tif"))).FirstOrDefault(b => b != null);
+    }
+
+    /// <summary>Job ids can come from a URL: nothing else may reach the file system.</summary>
+    private static bool IsJobId(string? id) => id is { Length: 32 } && id.All(char.IsAsciiHexDigitLower);
+
+    /// <summary>The sent\yyyy\MM folders, newest first.</summary>
+    private List<string> SentMonths()
+    {
+        if (!Directory.Exists(_sentDir)) return new();
+        return Directory.GetDirectories(_sentDir).OrderByDescending(d => d, StringComparer.Ordinal)
+            .SelectMany(y => Directory.GetDirectories(y).OrderByDescending(d => d, StringComparer.Ordinal))
+            .ToList();
+    }
+
+    private static FaxJob? ReadRecord(string file)
+    {
+        try { return JsonSerializer.Deserialize<FaxJob>(File.ReadAllText(file)); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException) { return null; }
+    }
+
+    private static byte[]? ReadIfThere(string file)
+    {
+        try { return File.ReadAllBytes(file); }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException) { return null; }
+    }
+
+    /// <summary>A copy of a job's record, without its pages.</summary>
+    private static FaxJob Snapshot(FaxJob job) => JsonSerializer.Deserialize<FaxJob>(JsonSerializer.Serialize(job, Json))!;
 
     /// <summary>Cancels a job that has not started dialling. Returns false if it is unknown or in a call.</summary>
     public async Task<bool> CancelAsync(string id)
@@ -311,7 +394,7 @@ public sealed class FaxQueue : IAsyncDisposable
         {
             batch = _jobs.Values.Where(j => j.BatchId == batchId).OrderBy(j => j.Order).ToList();
             if (batch.Count == 0 || batch.Any(j => !IsFinal(j.State))) return;
-            foreach (var j in batch) _jobs.Remove(j.Id);
+            foreach (var j in batch) { _jobs.Remove(j.Id); _finishing[j.Id] = j; }
         }
 
         if (BatchCompleted != null)
@@ -319,7 +402,11 @@ public sealed class FaxQueue : IAsyncDisposable
             try { await BatchCompleted(batch); }
             catch (Exception ex) { _logger.Warning($"Fax receipt: {ex.Message}"); }
         }
-        foreach (var j in batch) MoveToSent(j);
+        foreach (var j in batch)
+        {
+            MoveToSent(j);
+            lock (_gate) _finishing.Remove(j.Id);
+        }
     }
 
     // ── Persistence ──────────────────────────────────────────────────────────

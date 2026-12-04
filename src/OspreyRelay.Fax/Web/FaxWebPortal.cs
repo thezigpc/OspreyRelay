@@ -6,32 +6,45 @@ using System.Text;
 using OspreyRelay.Core.Config;
 using OspreyRelay.Core.Logging;
 using OspreyRelay.Fax.Logging;
+using OspreyRelay.Fax.Outbound;
+using OspreyRelay.Fax.Queue;
 using OspreyRelay.Fax.Rendering;
 
 namespace OspreyRelay.Fax.Web;
 
 /// <summary>
 /// Local-network fax portal: received-fax log with search, fax detail with delivery results,
-/// view/download PDF, reprint to an installed printer. Built on Windows' own HTTP server
+/// view/download PDF, reprint to an installed printer; send a fax, sent log, cancel a waiting fax
+/// (those pages are in FaxWebPortal.Sending.cs). Built on Windows' own HTTP server
 /// (http.sys) so no extra runtime is needed, and users sign in with Windows (Kerberos/NTLM).
-/// Every view, download and print is written to the relay log with the user's name.
+/// Every view, download, print, send and cancel is written to the relay log with the user's name.
 /// </summary>
-public sealed class FaxWebPortal : IAsyncDisposable
+public sealed partial class FaxWebPortal : IAsyncDisposable
 {
     private readonly FaxPortalConfig _cfg;
     private readonly FaxArchive _archive;
     private readonly RelayLogger _logger;
     private readonly string _product;
+    private readonly ConfigManager _config;
+    private readonly FaxQueue? _queue;
+    private readonly FaxSubmitter? _submitter;
     private readonly byte[] _csrfKey = RandomNumberGenerator.GetBytes(32);
+    private readonly CancellationTokenSource _stopping = new();
     private HttpListener? _listener;
     private Task? _loop;
 
-    public FaxWebPortal(FaxPortalConfig cfg, FaxArchive archive, RelayLogger logger, string productName)
+    /// <param name="queue">The outbound queue (sent log); null = no sent log.</param>
+    /// <param name="submitter">Queues faxes from the send page; null = sending not available.</param>
+    public FaxWebPortal(FaxPortalConfig cfg, FaxArchive archive, RelayLogger logger, string productName,
+                        ConfigManager config, FaxQueue? queue, FaxSubmitter? submitter)
     {
         _cfg = cfg;
         _archive = archive;
         _logger = logger;
         _product = productName;
+        _config = config;
+        _queue = queue;
+        _submitter = submitter;
     }
 
     public string Url => $"http://{(_cfg.BindAddress is "+" or "*" ? Environment.MachineName.ToLowerInvariant() : _cfg.BindAddress)}:{_cfg.Port}/";
@@ -59,6 +72,7 @@ public sealed class FaxWebPortal : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         if (_listener == null) return;
+        _stopping.Cancel();
         try { _listener.Stop(); _listener.Close(); } catch { }
         if (_loop != null) try { await _loop; } catch { }
         _listener = null;
@@ -79,6 +93,7 @@ public sealed class FaxWebPortal : IAsyncDisposable
     {
         var req = ctx.Request;
         var res = ctx.Response;
+        bool? nav = null;   // null until the user is let in: refusal pages have no navigation
         try
         {
             res.Headers["Content-Security-Policy"] = "default-src 'self'; style-src 'unsafe-inline' 'self'; frame-ancestors 'self'; object-src 'self'";
@@ -98,49 +113,64 @@ public sealed class FaxWebPortal : IAsyncDisposable
             }
             var user = id.Name;
             var path = req.Url?.AbsolutePath ?? "/";
+            bool maySend = MaySend(ctx.User);
+            nav = maySend;
 
             if (req.HttpMethod == "GET" && path == "/")
-                await Send(res, 200, ListPage(req.QueryString["q"]));
+                await Send(res, 200, ListPage(req.QueryString["q"], maySend));
+            else if (path == "/send" && req.HttpMethod is "GET" or "POST")
+            {
+                if (!maySend) await SendNotAllowed(ctx);
+                else if (req.HttpMethod == "GET") await Send(res, 200, SendPage(user, NewForm(req), null));
+                else await Submit(ctx, user);
+            }
+            else if (req.HttpMethod == "GET" && path == "/sent")
+                await Send(res, 200, SentPage(req.QueryString["q"], req.QueryString["msg"], user, maySend));
+            else if (req.HttpMethod == "GET" && path.StartsWith("/sent/") && path.EndsWith(".pdf"))
+                await SentPdf(ctx, path[6..^4], user, maySend);
+            else if (req.HttpMethod == "GET" && path.StartsWith("/sent/"))
+                await SentDetail(res, path[6..], user, maySend);
+            else if (req.HttpMethod == "POST" && path.StartsWith("/sent/") && path.EndsWith("/cancel") && path.Length > 13)
+            {
+                if (!maySend) await SendNotAllowed(ctx);
+                else await Cancel(ctx, path[6..^7], user);
+            }
             else if (req.HttpMethod == "GET" && path.StartsWith("/fax/") && path.EndsWith(".pdf"))
             {
                 var faxId = path[5..^4];
                 var pdf = _archive.GetPdf(faxId);
-                if (pdf == null) { await Send(res, 404, Page("Not found", "<p>That fax was not found.</p>")); return; }
+                if (pdf == null) { await Send(res, 404, Page("Not found", "<p>That fax was not found.</p>", maySend)); return; }
                 bool download = req.QueryString["download"] == "1";
-                res.ContentType = "application/pdf";
-                res.Headers["Content-Disposition"] = $"{(download ? "attachment" : "inline")}; filename=\"fax-{faxId}.pdf\"";
                 _logger.Info($"Fax portal: {user} {(download ? "downloaded" : "viewed")} fax {faxId}");
-                res.ContentLength64 = pdf.Length;
-                await res.OutputStream.WriteAsync(pdf);
-                res.Close();
+                await SendPdf(res, pdf, $"fax-{faxId}.pdf", download);
             }
             else if (req.HttpMethod == "GET" && path.StartsWith("/fax/"))
             {
                 var faxId = path[5..];
-                await Send(res, _archive.Get(faxId) == null ? 404 : 200, DetailPage(faxId, user, req.QueryString["msg"]));
+                await Send(res, _archive.Get(faxId) == null ? 404 : 200, DetailPage(faxId, user, req.QueryString["msg"], maySend));
             }
             else if (req.HttpMethod == "POST" && path.StartsWith("/fax/") && path.EndsWith("/print"))
-                await Print(ctx, path[5..^6], user);
+                await Print(ctx, path[5..^6], user, maySend);
             else
-                await Send(res, 404, Page("Not found", "<p>Page not found.</p>"));
+                await Send(res, 404, Page("Not found", "<p>Page not found.</p>", maySend));
         }
         catch (Exception ex)
         {
             _logger.Error($"Fax portal: {ex.Message}");
-            try { await Send(res, 500, Page("Error", "<p>Something went wrong. The details are in the relay log.</p>")); } catch { }
+            try { await Send(res, 500, Page("Error", "<p>Something went wrong. The details are in the relay log.</p>", nav)); } catch { }
         }
     }
 
-    private async Task Print(HttpListenerContext ctx, string faxId, string user)
+    private async Task Print(HttpListenerContext ctx, string faxId, string user, bool maySend)
     {
         string body;
         using (var reader = new StreamReader(ctx.Request.InputStream, Encoding.UTF8)) body = await reader.ReadToEndAsync();
         var form = System.Web.HttpUtility.ParseQueryString(body);
 
         // Cross-site protection: the form token is tied to this user and this run of the relay.
-        if (!CryptographicOperations.FixedTimeEquals(Encoding.ASCII.GetBytes(form["token"] ?? ""), Encoding.ASCII.GetBytes(Token(user))))
+        if (!TokenValid(form["token"], user))
         {
-            await Send(ctx.Response, 400, Page("Expired", "<p>The page expired. Go back, reload and try again.</p>"));
+            await Send(ctx.Response, 400, ExpiredPage(maySend));
             return;
         }
         var printer = form["printer"] ?? "";
@@ -158,14 +188,12 @@ public sealed class FaxWebPortal : IAsyncDisposable
             }
             catch (Exception ex) { msg = "Printing failed: " + ex.Message; }
         }
-        ctx.Response.StatusCode = 303;
-        ctx.Response.RedirectLocation = $"/fax/{Uri.EscapeDataString(faxId)}?msg={Uri.EscapeDataString(msg)}";
-        ctx.Response.Close();
+        Redirect(ctx.Response, $"/fax/{Uri.EscapeDataString(faxId)}?msg={Uri.EscapeDataString(msg)}");
     }
 
     // ── Pages ────────────────────────────────────────────────────────────────
 
-    private string ListPage(string? q)
+    private string ListPage(string? q, bool maySend)
     {
         var rows = new StringBuilder();
         foreach (var r in _archive.List(q))
@@ -182,13 +210,14 @@ public sealed class FaxWebPortal : IAsyncDisposable
             ? "<p class=dim>No faxes yet.</p>"
             : $"<table><tr><th>Received</th><th>From</th><th>To</th><th>Line</th><th>Pages</th><th>Status</th><th></th></tr>{rows}</table>";
         return Page("Received faxes",
-            $"<form method=get class=search><input name=q value=\"{H(q ?? "")}\" placeholder=\"Search number, name, line…\"> <button>Search</button></form>{table}");
+            $"<form method=get class=search><input name=q value=\"{H(q ?? "")}\" placeholder=\"Search number, name, line…\"> <button>Search</button></form>{table}",
+            maySend);
     }
 
-    private string DetailPage(string faxId, string user, string? msg)
+    private string DetailPage(string faxId, string user, string? msg, bool maySend)
     {
         var r = _archive.Get(faxId);
-        if (r == null) return Page("Not found", "<p>That fax was not found.</p>");
+        if (r == null) return Page("Not found", "<p>That fax was not found.</p>", maySend);
         _logger.Info($"Fax portal: {user} opened fax {faxId}");
 
         var deliveries = string.Join("", r.Deliveries.Select(d =>
@@ -211,13 +240,21 @@ public sealed class FaxWebPortal : IAsyncDisposable
             (msg is { Length: > 0 } ? $"<p class=msg>{H(msg)}</p>" : "");
         return Page($"Fax from {r.CallerNumber ?? r.StationId ?? "unknown"}",
             $"<p><a href=\"/\">← All faxes</a></p><div class=detail><div>{info}{actions}</div>" +
-            $"<object data=\"/fax/{r.Id}.pdf\" type=\"application/pdf\"><a href=\"/fax/{r.Id}.pdf\">Open the PDF</a></object></div>");
+            $"<object data=\"/fax/{r.Id}.pdf\" type=\"application/pdf\"><a href=\"/fax/{r.Id}.pdf\">Open the PDF</a></object></div>",
+            maySend);
     }
 
-    private string Page(string title, string body) =>
+    /// <param name="maySend">Whether the navigation offers the send page; null = no navigation.</param>
+    private string Page(string title, string body, bool? maySend = null) =>
         $"<!doctype html><html lang=en><head><meta charset=utf-8><meta name=viewport content=\"width=device-width,initial-scale=1\">" +
         $"<title>{H(title)} — {H(_product)}</title><style>{Css}</style></head><body>" +
-        $"<header><b>{H(_product)}</b> · Fax</header><main><h1>{H(title)}</h1>{body}</main></body></html>";
+        $"<header><b>{H(_product)}</b> · Fax{Navigation(maySend)}</header><main><h1>{H(title)}</h1>{body}</main></body></html>";
+
+    private static string Navigation(bool? maySend) => maySend is not { } send ? "" :
+        $"<nav><a href=\"/\">Received</a><a href=\"/sent\">Sent</a>{(send ? "<a href=\"/send\">Send a fax</a>" : "")}</nav>";
+
+    private string ExpiredPage(bool maySend) =>
+        Page("Expired", "<p>The page expired. Go back, reload and try again.</p>", maySend);
 
     private const string Css =
         "body{font:15px/1.45 'Segoe UI',system-ui,sans-serif;margin:0;color:#1c1c1c;background:#f6f5f2}" +
@@ -228,13 +265,25 @@ public sealed class FaxWebPortal : IAsyncDisposable
         ".search input{width:280px;padding:6px}button,.btn{padding:6px 14px;background:#2d2314;color:#fff;border:0;text-decoration:none;cursor:pointer}" +
         ".detail{display:grid;grid-template-columns:340px 1fr;gap:20px}object{width:100%;height:80vh;background:#fff}" +
         "dt{color:#6b6b6b;font-size:13px}dd{margin:0 0 8px}" +
-        "@media(max-width:800px){.detail{grid-template-columns:1fr}}@media(prefers-color-scheme:dark){body{background:#1b1a18;color:#e8e4dc}" +
-        "table,object{background:#24221f}th{background:#2e2b27}th,td{border-color:#3a3631}.dim,dt{color:#a09a90}.msg{background:#3a3220}}";
+        "nav{display:inline-block;margin-left:24px}nav a{color:#f0e6d2;margin-right:18px}h2{font-size:17px;font-weight:600;margin-top:24px}" +
+        ".send{max-width:640px}.send label{display:block;margin:12px 0 4px}.send label.check{margin:10px 0}" +
+        ".send textarea,.send input[type=text],.send input[type=email],.send select{box-sizing:border-box;width:100%;padding:6px;font:inherit}" +
+        ".send button{margin-top:16px}.problems{background:#fbe3e3;padding:8px 12px;max-width:640px}td form{margin:0}" +
+        "@media(max-width:800px){.detail{grid-template-columns:1fr}nav{display:block;margin:6px 0 0}}" +
+        "@media(prefers-color-scheme:dark){body{background:#1b1a18;color:#e8e4dc}a{color:#e0c58a}.btn{color:#fff}" +
+        "table,object{background:#24221f}th{background:#2e2b27}th,td{border-color:#3a3631}.dim,dt{color:#a09a90}.msg{background:#3a3220}" +
+        "input,textarea,select{background:#24221f;color:#e8e4dc;border:1px solid #4a453e}button,.btn{background:#5a4828}" +
+        ".ok{color:#7ccf8f}.warn{color:#e2b35c}.bad{color:#f08a8a}.problems{background:#442626}}";
 
     // ── Access ───────────────────────────────────────────────────────────────
 
     private bool UserAllowed(IPrincipal user) =>
         _cfg.AllowedGroups.Count == 0 || _cfg.AllowedGroups.Any(g => !string.IsNullOrWhiteSpace(g) && user.IsInRole(g.Trim()));
+
+    /// <summary>May this (already admitted) user send and cancel faxes?</summary>
+    private bool MaySend(IPrincipal user) =>
+        _cfg.AllowSend && _queue != null && _submitter != null &&
+        (_cfg.SendGroups.Count == 0 || _cfg.SendGroups.Any(g => !string.IsNullOrWhiteSpace(g) && user.IsInRole(g.Trim())));
 
     private bool SourceAllowed(IPAddress? ip)
     {
@@ -252,12 +301,31 @@ public sealed class FaxWebPortal : IAsyncDisposable
     private string Token(string user) =>
         Convert.ToHexString(HMACSHA256.HashData(_csrfKey, Encoding.UTF8.GetBytes(user)))[..32];
 
+    private bool TokenValid(string? token, string user) =>
+        CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(token ?? ""), Encoding.ASCII.GetBytes(Token(user)));
+
     private static List<string> InstalledPrinters()
     {
         try { return PrinterSettings.InstalledPrinters.Cast<string>().ToList(); } catch { return new(); }
     }
 
     private static string H(string s) => WebUtility.HtmlEncode(s);
+
+    private static void Redirect(HttpListenerResponse res, string location)
+    {
+        res.StatusCode = 303;
+        res.RedirectLocation = location;
+        res.Close();
+    }
+
+    private static async Task SendPdf(HttpListenerResponse res, byte[] pdf, string fileName, bool download)
+    {
+        res.ContentType = "application/pdf";
+        res.Headers["Content-Disposition"] = $"{(download ? "attachment" : "inline")}; filename=\"{fileName}\"";
+        res.ContentLength64 = pdf.Length;
+        await res.OutputStream.WriteAsync(pdf);
+        res.Close();
+    }
 
     private static async Task Send(HttpListenerResponse res, int status, string html)
     {
