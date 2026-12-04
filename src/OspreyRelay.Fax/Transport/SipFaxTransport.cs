@@ -62,7 +62,15 @@ public sealed class SipFaxTransport : IFaxTransport
             ReceiveDirectory = Path.Combine(_workDir, "rx"),
             LocalIdent = string.IsNullOrWhiteSpace(_cfg.StationId) ? "Osprey Relay" : _cfg.StationId,
             Log = msg => _logger.Debug("SIP: " + msg),
+            Ecm = _cfg.Ecm,
+            T38MaxBitRate = _cfg.MaxBitRate <= 9600 ? 9600 : 14400,
+            // The fax engine's own trace (each T.30 message sent and received). It only reaches the
+            // log while Debug is on; the lines are few, so it is always produced.
+            SpanDspLogLevel = SpanDsp.Interop.SpanLog.Flow | SpanDsp.Interop.SpanLog.ShowProtocol | SpanDsp.Interop.SpanLog.ShowTag,
         };
+        SpanDsp.Interop.SpanLog.SetSink(line => _logger.Debug("FAX: " + line));
+        _logger.Info($"Fax: error correction {(_cfg.Ecm ? "on" : "off")}, up to {options.T38MaxBitRate} bps, " +
+                     (options.T38ReinviteAfter is { } after ? $"asks for T.38 after {after.TotalSeconds:0}s" : "waits for the gateway to switch to T.38"));
         Directory.CreateDirectory(options.ReceiveDirectory);
 
         _endpoint = new FaxEndpoint(options);

@@ -20,8 +20,8 @@ public class FaxSettingsForm : Form
     private readonly NumericUpDown _portalPort, _portalDays;
     private readonly DataGridView _gateways, _rules, _routes;
     private readonly TextBox _faxDomain, _allowedSenders, _plusMailboxes, _triggers, _countries, _blocked;
-    private readonly CheckBox _requireAuth, _subjectNumbers, _sequence, _rcptOk, _rcptFail, _rcptPage, _cover;
-    private readonly NumericUpDown _maxNumbers, _maxPages, _attempts, _retryMin;
+    private readonly CheckBox _requireAuth, _subjectNumbers, _sequence, _rcptOk, _rcptFail, _rcptPage, _cover, _ecm, _slow;
+    private readonly NumericUpDown _maxNumbers, _maxPages, _attempts, _retryMin, _t38After;
     private readonly CheckBox? _inLogOn, _outLogOn;
     private readonly Label? _inLogLib, _outLogLib;
     private readonly RelayLogger? _logger;
@@ -166,6 +166,11 @@ public class FaxSettingsForm : Form
         _rcptOk = C("Email the sender a receipt when the fax is sent", fax.SendReceiptOnSuccess, ref y);
         _rcptFail = C("Email the sender when a fax fails or is refused", fax.SendReceiptOnFailure, ref y);
         _rcptPage = C("Attach page 1 to the receipt", fax.AttachFirstPageToReceipt, ref y);
+        y += 8;
+        L("Line compatibility (change only if faxes fail):", 12, y); y += 26;
+        _ecm = C("Error correction (ECM)", fax.Ecm, ref y);
+        _slow = C("Limit speed to 9600 bps (slower, more tolerant of poor lines and gateways)", fax.MaxBitRate <= 9600, ref y);
+        _t38After = N(fax.T38ReinviteSeconds, 0, 60); L("Ask the gateway to switch to T.38 after (seconds; 0 = wait for the gateway to switch):", 12, y); _t38After.Location = new Point(560, y); y += 32;
         send.Controls.Add(new Label
         {
             Location = new Point(12, y + 4), Size = new Size(820, 50), ForeColor = Color.DimGray,
@@ -388,6 +393,9 @@ public class FaxSettingsForm : Form
         fax.SendReceiptOnSuccess = _rcptOk.Checked;
         fax.SendReceiptOnFailure = _rcptFail.Checked;
         fax.AttachFirstPageToReceipt = _rcptPage.Checked;
+        fax.Ecm = _ecm.Checked;
+        fax.MaxBitRate = _slow.Checked ? 9600 : 14400;
+        fax.T38ReinviteSeconds = (int)_t38After.Value;
 
         void SaveLog(FaxLibraryLog log, CheckBox? on, Label? lib, string which)
         {

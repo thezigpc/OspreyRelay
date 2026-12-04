@@ -107,6 +107,12 @@ public class FaxConfig
     /// gateway has not done so. 0 = never ask; wait for the gateway (it switches when it hears fax tones).</summary>
     public int T38ReinviteSeconds { get; set; } = 4;
 
+    /// <summary>Error correction mode (T.30 ECM). Some gateways and lines only work with it off.</summary>
+    public bool Ecm { get; set; } = true;
+
+    /// <summary>Fastest page speed offered, in bps: 14400 (V.17) or 9600 (V.29).</summary>
+    public int MaxBitRate { get; set; } = 14400;
+
     /// <summary>Which gateway(s) an outbound fax uses. Most specific match wins.</summary>
     public List<OutboundFaxRoute> OutboundRoutes { get; set; } = new();
 
