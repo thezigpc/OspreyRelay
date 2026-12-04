@@ -103,6 +103,10 @@ public class FaxConfig
     public int SipPort { get; set; } = 5060;
     public string SipBindAddress { get; set; } = "0.0.0.0";
 
+    /// <summary>Seconds after a call is answered before the relay itself asks to switch to T.38, if the
+    /// gateway has not done so. 0 = never ask; wait for the gateway (it switches when it hears fax tones).</summary>
+    public int T38ReinviteSeconds { get; set; } = 4;
+
     /// <summary>Which gateway(s) an outbound fax uses. Most specific match wins.</summary>
     public List<OutboundFaxRoute> OutboundRoutes { get; set; } = new();
 
@@ -150,7 +154,7 @@ public class SipFaxGateway
     /// such as an HT813 (one line); higher for a PBX or carrier trunk.</summary>
     public int MaxConcurrentCalls { get; set; } = 1;
 
-    public DialFormat DialFormat { get; set; } = DialFormat.E164;
+    public DialFormat DialFormat { get; set; } = DialFormat.E164NoPlus;
 
     /// <summary>Digits put in front of every dialled number (e.g. "9" for an outside line).</summary>
     public string DialPrefix { get; set; } = "";

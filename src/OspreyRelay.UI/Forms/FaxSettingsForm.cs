@@ -90,14 +90,18 @@ public class FaxSettingsForm : Form
         AddText(_gateways, "Port", "Port", 60);
         AddText(_gateways, "Max", "Calls", 50);
         AddText(_gateways, "Prefix", "Dial prefix", 80);
+        var dialCol = new DataGridViewComboBoxColumn { Name = "Dial", HeaderText = "Number sent as", Width = 170, FlatStyle = FlatStyle.Flat };
+        dialCol.Items.AddRange(DialLabels);
+        _gateways.Columns.Add(dialCol);
         AddText(_gateways, "CallerId", "Caller ID", 110);
         AddText(_gateways, "Allowed", "Also accept calls from (IPs/CIDRs, comma-separated)", 230);
         _gateways.Columns.Add(new DataGridViewCheckBoxColumn { Name = "On", HeaderText = "On", Width = 40 });
         foreach (var g in fax.Gateways)
-            _gateways.Rows.Add(g.Name, g.Host, g.Port, g.MaxConcurrentCalls, g.DialPrefix, g.CallerId, string.Join(", ", g.AllowedSources), g.Enabled);
+            _gateways.Rows.Add(g.Name, g.Host, g.Port, g.MaxConcurrentCalls, g.DialPrefix, DialLabels[DialIndex(g.DialFormat)], g.CallerId, string.Join(", ", g.AllowedSources), g.Enabled);
         gwPage.Controls.Add(_gateways);
-        gwPage.Controls.Add(Hint("One row per gateway. An HT813 is one analog line: Calls = 1, Port = 5062. New rows default to that."));
-        _gateways.DefaultValuesNeeded += (_, e) => { e.Row.Cells["Port"].Value = 5062; e.Row.Cells["Max"].Value = 1; e.Row.Cells["On"].Value = true; };
+        gwPage.Controls.Add(Hint("One row per gateway. An HT813 is one analog line: Calls = 1, Port = 5062. " +
+                                 "\"Number sent as\" is what the gateway dials: analog lines need digits only (no +)."));
+        _gateways.DefaultValuesNeeded += (_, e) => { e.Row.Cells["Port"].Value = 5062; e.Row.Cells["Max"].Value = 1; e.Row.Cells["Dial"].Value = DialLabels[0]; e.Row.Cells["On"].Value = true; };
         tabs.TabPages.Add(gwPage);
 
         // ── Inbound rules ────────────────────────────────────────────────────
@@ -272,9 +276,9 @@ public class FaxSettingsForm : Form
                 Name = name, Host = S("Host"), Port = I("Port", 5062), MaxConcurrentCalls = Math.Max(1, I("Max", 1)),
                 DialPrefix = S("Prefix"), CallerId = S("CallerId"), AllowedSources = allowed,
                 Enabled = row.Cells["On"].Value is true,
-                // Keep fields this screen doesn't edit (registration, dial format).
+                // Keep fields this screen doesn't edit (registration).
                 Register = old?.Register ?? false, Username = old?.Username ?? "", PasswordEncrypted = old?.PasswordEncrypted ?? "",
-                DialFormat = old?.DialFormat ?? DialFormat.E164,
+                DialFormat = DialFromLabel(S("Dial")),
             });
         }
         foreach (var dup in gateways.GroupBy(g => g.Name, StringComparer.OrdinalIgnoreCase).Where(g => g.Count() > 1))
@@ -402,6 +406,19 @@ public class FaxSettingsForm : Form
         _config.Save(cfg);
         DialogResult = DialogResult.OK;
     }
+
+    // What the gateway is asked to dial. Order: the default first.
+    private static readonly string[] DialLabels =
+    {
+        "Digits: 15551234567", "National: 5551234567", "With plus: +15551234567",
+    };
+
+    private static int DialIndex(DialFormat f) => f switch { DialFormat.National => 1, DialFormat.E164 => 2, _ => 0 };
+
+    private static DialFormat DialFromLabel(string label) => Array.IndexOf(DialLabels, label) switch
+    {
+        1 => DialFormat.National, 2 => DialFormat.E164, _ => DialFormat.E164NoPlus,
+    };
 
     private static List<string> Split(string text) =>
         text.Split(new[] { ';', ',', '\n' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList();

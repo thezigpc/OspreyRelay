@@ -41,9 +41,23 @@ public sealed class SipFaxTransport : IFaxTransport
         if (peers.Count == 0)
             throw new InvalidOperationException("Fax is enabled but no gateway is configured. Add a gateway under Fax settings.");
 
+        var listen = IPAddress.Parse(_cfg.SipBindAddress);
+        // Listening on every address: tell gateways the address this machine reaches them from.
+        IPAddress? advertised = null;
+        if (listen.Equals(IPAddress.Any))
+        {
+            advertised = LocalAddressTowards(peers[0].Address)
+                ?? throw new InvalidOperationException(
+                    $"Can't work out which of this computer's addresses reaches the gateway at {peers[0].Address}. " +
+                    "Enter this computer's IP address under Fax → General → Listen on address.");
+            _logger.Info($"Fax: gateways will be told to send media to {advertised}");
+        }
+
         var options = new FaxEndpointOptions
         {
-            Listen = new IPEndPoint(IPAddress.Parse(_cfg.SipBindAddress), _cfg.SipPort),
+            Listen = new IPEndPoint(listen, _cfg.SipPort),
+            AdvertisedAddress = advertised,
+            T38ReinviteAfter = _cfg.T38ReinviteSeconds > 0 ? TimeSpan.FromSeconds(_cfg.T38ReinviteSeconds) : null,
             Peers = peers,
             ReceiveDirectory = Path.Combine(_workDir, "rx"),
             LocalIdent = string.IsNullOrWhiteSpace(_cfg.StationId) ? "Osprey Relay" : _cfg.StationId,
@@ -93,12 +107,37 @@ public sealed class SipFaxTransport : IFaxTransport
             var r = await _endpoint.SendFaxAsync(gw.Name, job.DialString ?? job.Destination, tiff, callerId,
                 string.IsNullOrWhiteSpace(_cfg.StationId) ? null : _cfg.StationId, ct);
             return new FaxResult(r.Success, r.Pages, r.Duration, r.RemoteIdent, r.Retryable,
-                r.Success ? null : $"{r.Reason}{(r.SipStatus is { } s ? $" (SIP {s})" : "")}");
+                r.Success ? null : Describe(r));
         }
         finally
         {
             try { File.Delete(tiff); } catch { }
         }
+    }
+
+    /// <summary>A failure in words someone can act on, with the raw reason kept for support.</summary>
+    private static string Describe(SendResult r)
+    {
+        var raw = $"{r.Reason}{(r.SipStatus is { } s ? $" (SIP {s})" : "")}";
+        // The gateway answered, but no fax machine was ever heard.
+        if (r.SipStatus == 200 && r.Pages == 0 && r.Reason.Contains("initial communication", StringComparison.OrdinalIgnoreCase))
+            return "The gateway answered but no fax machine was heard. The number may not have been dialled " +
+                   "(check the gateway's dial format and that it dials in one stage), nobody answered, or it isn't a fax line. " +
+                   $"[{raw}; {(r.UsedT38 ? "T.38" : "audio, never switched to T.38")}; {r.Duration.TotalSeconds:0}s]";
+        return $"{raw} [{(r.UsedT38 ? "T.38" : "audio")}, {r.Duration.TotalSeconds:0}s]";
+    }
+
+    /// <summary>The local address the OS would use to reach <paramref name="remote"/> (no packet is sent).</summary>
+    private static IPAddress? LocalAddressTowards(IPAddress remote)
+    {
+        try
+        {
+            using var probe = new Socket(remote.AddressFamily, SocketType.Dgram, ProtocolType.Udp);
+            probe.Connect(remote, 5060);
+            var local = (probe.LocalEndPoint as IPEndPoint)?.Address;
+            return local == null || local.Equals(IPAddress.Any) ? null : local;
+        }
+        catch (SocketException) { return null; }
     }
 
     private async Task OnIncomingSafe(InboundCallInfo call, ReceiveResult result)

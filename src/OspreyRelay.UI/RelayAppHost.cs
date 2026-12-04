@@ -12,9 +12,37 @@ namespace OspreyRelay.UI;
 /// <summary>Entry point shared by every edition's exe: service mode, elevated helpers, or the GUI.</summary>
 public static class RelayAppHost
 {
+    /// <summary>
+    /// Writes any unhandled error to ProgramData\&lt;product&gt;\crash.log before the process dies, so a
+    /// crash is never silent (the Windows event log is the only other record). Background-task errors
+    /// nobody observed are logged too; they do not end the process.
+    /// </summary>
+    private static void InstallCrashLog(string productId)
+    {
+        var path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), productId, "crash.log");
+        void Write(string kind, object? error)
+        {
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+                File.AppendAllText(path, $"{DateTime.Now:yyyy-MM-dd HH:mm:ss} [{kind}] {error}{Environment.NewLine}{Environment.NewLine}");
+            }
+            catch { }
+        }
+        AppDomain.CurrentDomain.UnhandledException += (_, e) => Write(e.IsTerminating ? "CRASH" : "Unhandled", e.ExceptionObject);
+        TaskScheduler.UnobservedTaskException += (_, e) => { Write("Background task", e.Exception); e.SetObserved(); };
+        Application.ThreadException += (_, e) =>
+        {
+            Write("Window error", e.Exception);
+            MessageBox.Show(e.Exception.Message + "\n\nDetails were saved to " + path, "Unexpected error",
+                MessageBoxButtons.OK, MessageBoxIcon.Error);
+        };
+    }
+
     public static async Task Run(IRelayEdition edition, string[] args)
     {
         Edition.Set(edition);
+        InstallCrashLog(edition.ProductId);
 
         // Elevated helpers re-launched by the UI through UAC.
         if (args.Contains(WindowsServiceManager.InstallArg))

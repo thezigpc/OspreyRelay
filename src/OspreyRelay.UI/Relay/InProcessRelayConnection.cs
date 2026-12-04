@@ -85,6 +85,8 @@ public sealed class InProcessRelayConnection : IRelayConnection
     {
         _server?.Stop();
         _ftpServer?.Stop();
-        _fax?.StopAsync().GetAwaiter().GetResult();
+        // Off the UI thread, and never wait forever: closing the window must not hang.
+        var fax = _fax;
+        if (fax != null) try { Task.Run(() => fax.StopAsync()).Wait(TimeSpan.FromSeconds(15)); } catch { }
     }
 }

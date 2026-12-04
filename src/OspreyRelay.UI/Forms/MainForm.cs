@@ -313,7 +313,7 @@ public class MainForm : Form
         try
         {
             Cursor = Cursors.WaitCursor;   // starting a service waits to confirm it stays up
-            try { _connection.StartAsync().GetAwaiter().GetResult(); }
+            try { Task.Run(() => _connection.StartAsync()).GetAwaiter().GetResult(); }
             finally { Cursor = Cursors.Default; }
         }
         catch (Exception ex)
@@ -330,7 +330,7 @@ public class MainForm : Form
 
     private void StopRelay()
     {
-        try { _connection.StopAsync().GetAwaiter().GetResult(); } catch { }
+        try { Task.Run(() => _connection.StopAsync()).GetAwaiter().GetResult(); } catch { }
         UpdateStatusBar();
     }
 
