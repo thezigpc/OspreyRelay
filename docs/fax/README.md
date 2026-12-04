@@ -47,7 +47,8 @@ The LAN portal (`Web/FaxWebPortal*.cs`, Windows sign-in) has these pages besides
   optional receipt email (remembered in a cookie). Same number policy, rendering, page limit and
   queue as email → fax, but all or nothing: if any number or file is refused, nothing is queued.
   The sender is the Windows account; the email intake's SMTP AUTH and allowed-sender settings do not
-  apply. Outbound routes that match on sender use the receipt address as typed (not verified).
+  apply. Portal faxes only use outbound routes open to any sender (`*`): the receipt address is typed
+  by the user and not verified, so it never selects a sender-restricted route.
 - **Sent** (`/sent`): faxes in progress (with Cancel for those not being dialled) and finished ones
   from every source, with search, detail and PDF view/download.
 

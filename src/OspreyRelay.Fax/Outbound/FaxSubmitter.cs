@@ -71,7 +71,9 @@ public sealed class FaxSubmitter
         var routed = new List<(string number, OutboundChoice? choice)>();
         foreach (var n in numbers)
         {
-            var choice = OutboundFaxRouter.Choose(n, req.ReceiptEmail, cfg);
+            // No sender: the receipt address is typed by the user and unverified, so it must not
+            // unlock routes (lines, caller IDs) reserved for particular senders.
+            var choice = OutboundFaxRouter.Choose(n, null, cfg);
             if (choice == null && chosen == null && cfg.OutboundRoutes.Any(r => r.Enabled))
                 problems.Add($"{n}: no outbound line covers this number.");
             routed.Add((n, choice));

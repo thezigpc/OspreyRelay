@@ -149,7 +149,7 @@ public sealed partial class FaxWebPortal : IAsyncDisposable
                 var faxId = path[5..];
                 await Send(res, _archive.Get(faxId) == null ? 404 : 200, DetailPage(faxId, user, req.QueryString["msg"], maySend));
             }
-            else if (req.HttpMethod == "POST" && path.StartsWith("/fax/") && path.EndsWith("/print"))
+            else if (req.HttpMethod == "POST" && path.StartsWith("/fax/") && path.EndsWith("/print") && path.Length > 11)
                 await Print(ctx, path[5..^6], user, maySend);
             else
                 await Send(res, 404, Page("Not found", "<p>Page not found.</p>", maySend));
