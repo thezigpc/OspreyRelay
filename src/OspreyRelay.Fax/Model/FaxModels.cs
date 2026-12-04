@@ -36,6 +36,9 @@ public sealed class FaxJob
     /// <summary>Page count, stored so the job can be shown without loading its TIFF.</summary>
     public int Pages { get; set; }
 
+    /// <summary>Who asked, when the request did not come by email (portal: the Windows account).</summary>
+    public string? RequestedByUser { get; init; }
+
     /// <summary>Where the request came from: "email", "portal", "sharepoint"...</summary>
     public string Source { get; init; } = "email";
 

@@ -77,7 +77,7 @@ public static partial class FaxLogFields
     {
         ["FaxDirection"]    = "Outbound",
         ["Destination"]     = j.Destination,
-        ["RequestedBy"]     = j.RequestedBy,
+        ["RequestedBy"]     = j.RequestedBy ?? j.RequestedByUser,
         ["FaxSubject"]      = j.Subject,
         ["Pages"]           = j.Pages,
         ["PagesSent"]       = j.LastResult?.PagesSent,
