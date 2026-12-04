@@ -59,7 +59,9 @@ public class MainForm : Form
         _connection = svcInstalled
             ? (IRelayConnection)new ServiceRelayConnection(_configManager.GetLogPath())
             : new InProcessRelayConnection(_configManager, _logger);
-        _connection.LogReceived += OnLogReceived;
+        // In-process, the connection's log IS _logger (already subscribed above): subscribing
+        // again would show every line twice.
+        if (svcInstalled) _connection.LogReceived += OnLogReceived;
         _connection.Open();
 
         InitializeComponent();
@@ -601,10 +603,45 @@ public class MainForm : Form
         }
     }
 
+    // Log lines that arrive before the window exists (the relay starts on a background thread
+    // while the window is still being built). They are shown once the window has its handle.
+    // Without this, InvokeRequired is false before the handle exists and a background thread
+    // would create the log box itself — which Windows then refuses to attach to the window.
+    private readonly List<LogEntry> _earlyLog = new();
+
+    protected override void OnHandleCreated(EventArgs e)
+    {
+        base.OnHandleCreated(e);
+        BeginInvoke(FlushEarlyLog);
+    }
+
+    private void FlushEarlyLog()
+    {
+        List<LogEntry> early;
+        lock (_earlyLog) { early = _earlyLog.ToList(); _earlyLog.Clear(); }
+        foreach (var entry in early) AppendLog(entry);
+    }
+
     private void OnLogReceived(object? sender, LogEntry e)
     {
-        if (InvokeRequired) { BeginInvoke(() => OnLogReceived(sender, e)); return; }
+        if (IsDisposed || Disposing) return;
+        if (!IsHandleCreated)
+        {
+            lock (_earlyLog) _earlyLog.Add(e);
+            // The handle may have appeared between the check and the add: make sure it is shown.
+            if (IsHandleCreated) try { BeginInvoke(FlushEarlyLog); } catch (InvalidOperationException) { }
+            return;
+        }
+        if (InvokeRequired)
+        {
+            try { BeginInvoke(() => AppendLog(e)); } catch (InvalidOperationException) { }   // window closing
+            return;
+        }
+        AppendLog(e);
+    }
 
+    private void AppendLog(LogEntry e)
+    {
         var color = e.Level switch
         {
             LogLevel.Debug   => Color.FromArgb(100, 140, 180),
